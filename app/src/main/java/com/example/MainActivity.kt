@@ -28,7 +28,9 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,14 +40,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.configureAppCheck
 import com.example.data.ai.FiberModelCatalog
+import com.example.data.preferences.FiberPreferencesRepository
+import com.example.data.preferences.FiberSettings
 import com.example.data.preferences.ThemeMode
+import com.example.data.remote.UserProfileRepository
 import com.example.data.voice.VoiceRuntimeState
 import com.example.ui.FiberTab
 import com.example.ui.FiberViewModel
+import com.example.ui.auth.attemptAutoSignIn
+import com.example.ui.auth.authStateFlow
+import com.example.ui.auth.signOutWithCredentialClear
 import com.example.ui.components.ComposerActionsSheet
 import com.example.ui.components.FiberBottomNavigation
 import com.example.ui.components.FiberComposerBar
@@ -55,9 +67,12 @@ import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.LiveVoiceOverlay
 import com.example.ui.screens.ModelsAndVoiceScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.FiberTheme
 import com.example.ui.theme.FiberThemeTokens
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -75,21 +90,92 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun FiberAppRoot(viewModel: FiberViewModel = viewModel()) {
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val darkTheme = when (settings.themeMode) {
+private fun FiberAppRoot() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val preferences = remember(context) { FiberPreferencesRepository(context.applicationContext) }
+    val userProfileRepo = remember(context) { UserProfileRepository(context.applicationContext) }
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val settingsState by preferences.settings.collectAsStateWithLifecycle(initialValue = null)
+    val currentUser by Firebase.auth.authStateFlow()
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    var autoSignInSettled by remember { mutableStateOf(Firebase.auth.currentUser != null) }
+
+    LaunchedEffect(Unit) {
+        if (Firebase.auth.currentUser == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onAuthSuccess = { autoSignInSettled = true },
+                onUnauthenticated = { autoSignInSettled = true }
+            )
+        } else {
+            autoSignInSettled = true
+        }
+    }
+
+    val loadedSettings = settingsState
+    val darkTheme = when (loadedSettings?.themeMode ?: ThemeMode.LIGHT) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
     FiberTheme(darkTheme = darkTheme) {
-        FiberMainScaffold(viewModel = viewModel)
+        val activeUser = currentUser
+        when {
+            loadedSettings == null || !autoSignInSettled -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(FiberThemeTokens.colors.canvasOuter)
+            )
+            activeUser == null || !loadedSettings.hasCompletedOnboarding || loadedSettings.unlockedUid != activeUser.uid ->
+                OnboardingScreen(
+                    currentFirebaseUser = activeUser,
+                    userProfileRepository = userProfileRepo,
+                    onSessionUnlocked = { uid, email, name, age ->
+                        scope.launch {
+                            preferences.completeAuthenticatedSession(uid, email, name, age)
+                        }
+                    }
+                )
+            else -> key(activeUser.uid) {
+                val viewModel: FiberViewModel = viewModel(
+                    key = activeUser.uid,
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY])
+                            FiberViewModel(
+                                application = app,
+                                userProfileRepository = userProfileRepo,
+                                currentUserId = activeUser.uid
+                            )
+                        }
+                    }
+                )
+                FiberMainScaffold(
+                    viewModel = viewModel,
+                    onSignOut = {
+                        viewModel.prepareForSignOut()
+                        scope.launch {
+                            preferences.resetProfile()
+                            signOutWithCredentialClear(credentialManager, scope)
+                        }
+                    }
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun FiberMainScaffold(viewModel: FiberViewModel) {
+private fun FiberMainScaffold(
+    viewModel: FiberViewModel,
+    onSignOut: () -> Unit
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
@@ -268,7 +354,8 @@ private fun FiberMainScaffold(viewModel: FiberViewModel) {
                                 settings = settings,
                                 onBackToChat = { viewModel.selectTab(FiberTab.CHAT) },
                                 onSelectModel = viewModel::selectModel,
-                                onUserNameChange = viewModel::updateUserName,
+                                onSaveProfile = viewModel::saveProfileChanges,
+                                onSignOut = onSignOut,
                                 onAutoSpeakChange = viewModel::updateAutoSpeak,
                                 onContinuousVoiceChange = viewModel::updateContinuousVoice,
                                 onSpeechRateChange = viewModel::updateSpeechRate,

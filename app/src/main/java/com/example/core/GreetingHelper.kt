@@ -1,17 +1,29 @@
 package com.example.core
 
+import android.util.Log
 import java.util.Calendar
 
 object GreetingHelper {
-    fun greetingForTime(name: String): String {
+    fun currentPeriod(): String {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val period = when (hour) {
+        return when (hour) {
             in 4..11 -> "Good morning"
-            in 12..17 -> "Good afternoon"
+            in 12..16 -> "Good afternoon"
             else -> "Good evening"
         }
+    }
+
+    fun greetingForTime(name: String): String {
+        val period = currentPeriod()
         val cleanName = name.trim()
         return if (cleanName.isNotEmpty()) "$period, $cleanName" else period
+    }
+
+    fun printGreeting(name: String): String {
+        val greeting = greetingForTime(name)
+        println(greeting)
+        Log.i("FiberGreeting", greeting)
+        return greeting
     }
 
     fun relativeTimeLabel(timestampMs: Long): String {

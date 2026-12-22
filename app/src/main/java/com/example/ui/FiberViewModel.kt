@@ -18,6 +18,7 @@ import com.example.data.local.MessageEntity
 import com.example.data.preferences.FiberPreferencesRepository
 import com.example.data.preferences.FiberSettings
 import com.example.data.preferences.ThemeMode
+import com.example.data.remote.UserProfileRepository
 import com.example.data.voice.FiberVoiceManager
 import com.example.data.voice.VoiceRuntimeState
 import kotlinx.coroutines.CancellationException
@@ -70,7 +71,11 @@ data class FiberUiState(
     val selectedArtifactId: String? = null
 )
 
-class FiberViewModel(application: Application) : AndroidViewModel(application) {
+class FiberViewModel(
+    application: Application,
+    private val userProfileRepository: UserProfileRepository,
+    private val currentUserId: String
+) : AndroidViewModel(application) {
     companion object {
         private const val TAG = "FiberViewModel"
     }
@@ -83,6 +88,9 @@ class FiberViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(FiberUiState())
     val uiState: StateFlow<FiberUiState> = _uiState.asStateFlow()
+
+    private val _isSettingsLoaded = MutableStateFlow(false)
+    val isSettingsLoaded: StateFlow<Boolean> = _isSettingsLoaded.asStateFlow()
 
     val settings: StateFlow<FiberSettings> = preferences.settings.stateIn(
         scope = viewModelScope,
@@ -109,7 +117,8 @@ class FiberViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            settings.collectLatest { pref ->
+            preferences.settings.collectLatest { pref ->
+                _isSettingsLoaded.value = true
                 voiceManager.updateVoiceParams(pref.speechRate, pref.speechPitch)
             }
         }
@@ -256,8 +265,40 @@ class FiberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateUserName(name: String) {
-        viewModelScope.launch { preferences.updateUserName(name) }
+    fun prepareForSignOut() {
+        stopGeneration()
+        voiceManager.stopListening()
+        voiceManager.stopSpeaking()
+        conversationObserverJob?.cancel()
+        _uiState.update {
+            FiberUiState()
+        }
+    }
+
+    fun saveProfileChanges(name: String, age: Int) {
+        val cleanName = name.trim().take(40)
+        if (cleanName.isEmpty() || age !in 1..120) {
+            _uiState.update {
+                it.copy(errorMessage = "Enter a valid name and age between 1 and 120.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val result = userProfileRepository.updateOwnProfile(cleanName, age)
+            result.onSuccess {
+                preferences.updateUserName(cleanName)
+                preferences.updateUserAge(age)
+                _uiState.update {
+                    it.copy(statusNotice = "Profile updated for $cleanName.", errorMessage = null)
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        errorMessage = err.localizedMessage ?: "Failed to update profile in Firestore."
+                    )
+                }
+            }
+        }
     }
 
     fun updateAutoSpeak(enabled: Boolean) {

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -18,7 +19,11 @@ enum class ThemeMode(val label: String) {
 }
 
 data class FiberSettings(
-    val userName: String = "Vincent",
+    val unlockedUid: String = "",
+    val userName: String = "",
+    val userEmail: String = "",
+    val userAge: Int? = null,
+    val hasCompletedOnboarding: Boolean = false,
     val selectedModelId: String = "gemini-4-hydrogen",
     val autoSpeakReplies: Boolean = false,
     val continuousVoice: Boolean = true,
@@ -30,7 +35,11 @@ data class FiberSettings(
 
 class FiberPreferencesRepository(private val context: Context) {
     private object Keys {
+        val UNLOCKED_UID = stringPreferencesKey("unlocked_uid")
         val USER_NAME = stringPreferencesKey("user_name")
+        val USER_EMAIL = stringPreferencesKey("user_email")
+        val USER_AGE = intPreferencesKey("user_age")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val MODEL_ID = stringPreferencesKey("selected_model_id")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_replies")
         val CONTINUOUS_VOICE = booleanPreferencesKey("continuous_voice")
@@ -44,7 +53,11 @@ class FiberPreferencesRepository(private val context: Context) {
         val rawTheme = prefs[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name
         val themeMode = runCatching { ThemeMode.valueOf(rawTheme) }.getOrDefault(ThemeMode.LIGHT)
         FiberSettings(
-            userName = prefs[Keys.USER_NAME] ?: "Vincent",
+            unlockedUid = prefs[Keys.UNLOCKED_UID] ?: "",
+            userName = prefs[Keys.USER_NAME] ?: "",
+            userEmail = prefs[Keys.USER_EMAIL] ?: "",
+            userAge = prefs[Keys.USER_AGE],
+            hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: false,
             selectedModelId = prefs[Keys.MODEL_ID] ?: "gemini-4-hydrogen",
             autoSpeakReplies = prefs[Keys.AUTO_SPEAK] ?: false,
             continuousVoice = prefs[Keys.CONTINUOUS_VOICE] ?: true,
@@ -55,8 +68,32 @@ class FiberPreferencesRepository(private val context: Context) {
         )
     }
 
+    suspend fun completeAuthenticatedSession(uid: String, email: String, name: String, age: Int) {
+        context.fiberDataStore.edit { prefs ->
+            prefs[Keys.UNLOCKED_UID] = uid.trim()
+            prefs[Keys.USER_EMAIL] = email.trim().take(120)
+            prefs[Keys.USER_NAME] = name.trim().take(40)
+            prefs[Keys.USER_AGE] = age.coerceIn(1, 120)
+            prefs[Keys.ONBOARDING_DONE] = true
+        }
+    }
+
+    suspend fun resetProfile() {
+        context.fiberDataStore.edit { prefs ->
+            prefs.remove(Keys.UNLOCKED_UID)
+            prefs.remove(Keys.USER_NAME)
+            prefs.remove(Keys.USER_EMAIL)
+            prefs.remove(Keys.USER_AGE)
+            prefs[Keys.ONBOARDING_DONE] = false
+        }
+    }
+
     suspend fun updateUserName(name: String) {
         context.fiberDataStore.edit { it[Keys.USER_NAME] = name.trim().take(28) }
+    }
+
+    suspend fun updateUserAge(age: Int) {
+        context.fiberDataStore.edit { it[Keys.USER_AGE] = age.coerceIn(1, 120) }
     }
 
     suspend fun updateSelectedModel(modelId: String) {

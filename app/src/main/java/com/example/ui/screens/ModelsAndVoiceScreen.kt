@@ -55,7 +55,8 @@ fun ModelsAndVoiceScreen(
     settings: FiberSettings,
     onBackToChat: () -> Unit,
     onSelectModel: (String) -> Unit,
-    onUserNameChange: (String) -> Unit,
+    onSaveProfile: (String, Int) -> Unit,
+    onSignOut: () -> Unit,
     onAutoSpeakChange: (Boolean) -> Unit,
     onContinuousVoiceChange: (Boolean) -> Unit,
     onSpeechRateChange: (Float) -> Unit,
@@ -69,6 +70,7 @@ fun ModelsAndVoiceScreen(
     val colors = FiberThemeTokens.colors
     val openAiReady = remember { openAiKeyConfigured() }
     var nameDraft by remember(settings.userName) { mutableStateOf(settings.userName) }
+    var ageDraft by remember(settings.userAge) { mutableStateOf(settings.userAge?.toString().orEmpty()) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -228,14 +230,19 @@ fun ModelsAndVoiceScreen(
                             testTag = "toggle_no_emoji"
                         )
 
+                        if (settings.userEmail.isNotBlank()) {
+                            Text(
+                                text = "Google account: ${settings.userEmail}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
                         OutlinedTextField(
                             value = nameDraft,
-                            onValueChange = {
-                                nameDraft = it
-                                onUserNameChange(it)
-                            },
+                            onValueChange = { nameDraft = it.take(40) },
                             singleLine = true,
-                            label = { Text("Greeting name") },
+                            label = { Text("Name") },
                             shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = FiberTerracotta,
@@ -243,8 +250,77 @@ fun ModelsAndVoiceScreen(
                                 focusedContainerColor = colors.sheet,
                                 unfocusedContainerColor = colors.sheet
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_name_input")
                         )
+
+                        OutlinedTextField(
+                            value = ageDraft,
+                            onValueChange = { raw ->
+                                if (raw.length <= 3 && raw.all { it.isDigit() }) {
+                                    ageDraft = raw
+                                }
+                            },
+                            singleLine = true,
+                            label = { Text("Age") },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = FiberTerracotta,
+                                unfocusedBorderColor = colors.border,
+                                focusedContainerColor = colors.sheet,
+                                unfocusedContainerColor = colors.sheet
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_age_input")
+                        )
+
+                        val validAge = ageDraft.toIntOrNull()?.takeIf { it in 1..120 }
+                        val profileValid = nameDraft.trim().isNotEmpty() && validAge != null
+                        val profileChanged = nameDraft.trim() != settings.userName || validAge != settings.userAge
+
+                        if (profileChanged) {
+                            Surface(
+                                onClick = {
+                                    validAge?.let { onSaveProfile(nameDraft.trim(), it) }
+                                },
+                                enabled = profileValid,
+                                shape = CircleShape,
+                                color = if (profileValid) colors.obsidian else colors.border,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("save_profile_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (profileValid) "Save profile" else "Enter valid name and age (1-120)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (profileValid) colors.onObsidian else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = onSignOut,
+                            shape = CircleShape,
+                            color = colors.sheet,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("switch_user_signup_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Sign out / Switch Google account",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
             }
