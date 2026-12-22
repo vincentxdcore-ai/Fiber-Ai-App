@@ -14,5 +14,4 @@
     <string name="cd_tab_studio">NLP Studio and Artifacts</string>
     <string name="cd_tab_tools">Voice and Models</string>
     <string name="cd_fiber_emblem">Fiber emblem</string>
-    <string name="default_web_client_id" translatable="false">placeholder-id</string>
 </resources>
