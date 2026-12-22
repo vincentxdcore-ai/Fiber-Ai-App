@@ -1,0 +1,6 @@
+{
+  "name": "Fiber",
+  "description": "Real-time natural language processing and voice interaction AI assistant with OpenAI access and a calm, emoji-free conversational style.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
