@@ -256,12 +256,43 @@ class FiberViewModel(
         viewModelScope.launch {
             preferences.updateSelectedModel(modelId)
             val option = FiberModelCatalog.findById(modelId)
-            val notice = if (!option.isAvailable) {
-                "${option.displayName} selected. Add OPENAI_API_KEY in AI Studio Secrets to connect."
+            val notice = if (!option.isAvailable(settings.value.openAiApiKey)) {
+                "${option.displayName} selected. Enter your OpenAI API key in Voice and Engines to connect."
             } else {
                 "Switched to ${option.displayName}."
             }
             _uiState.update { it.copy(statusNotice = notice, errorMessage = null) }
+        }
+    }
+
+    fun saveOpenAiApiKey(rawKey: String) {
+        val clean = rawKey.trim()
+        if (clean.isEmpty() || clean.any { it.isWhitespace() }) {
+            _uiState.update {
+                it.copy(errorMessage = "Enter a valid API key with no spaces.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            preferences.updateOpenAiApiKey(clean)
+            _uiState.update {
+                it.copy(
+                    statusNotice = "OpenAI API key saved securely on this device.",
+                    errorMessage = null
+                )
+            }
+        }
+    }
+
+    fun clearOpenAiApiKey() {
+        viewModelScope.launch {
+            preferences.updateOpenAiApiKey("")
+            _uiState.update {
+                it.copy(
+                    statusNotice = "Saved OpenAI API key removed.",
+                    errorMessage = null
+                )
+            }
         }
     }
 
@@ -400,7 +431,8 @@ class FiberViewModel(
                     userMessage = userMsg.content,
                     imageBitmap = bitmap,
                     voiceMode = fromVoice,
-                    strictNoEmoji = pref.strictNoEmoji
+                    strictNoEmoji = pref.strictNoEmoji,
+                    openAiApiKey = pref.openAiApiKey
                 ).collect { delta ->
                     accumulated.append(delta)
                     val display = EmojiSanitizer.sanitize(accumulated.toString(), pref.strictNoEmoji)
@@ -552,7 +584,11 @@ class FiberViewModel(
         viewModelScope.launch {
             try {
                 val model = currentModel()
-                val rawResult = aiEngine.analyzeText(text, model)
+                val rawResult = aiEngine.analyzeText(
+                    inputText = text,
+                    modelOption = model,
+                    openAiApiKey = settings.value.openAiApiKey
+                )
                 val cleanResult = if (settings.value.strictNoEmoji) {
                     rawResult.copy(
                         summary = EmojiSanitizer.sanitize(rawResult.summary, true),

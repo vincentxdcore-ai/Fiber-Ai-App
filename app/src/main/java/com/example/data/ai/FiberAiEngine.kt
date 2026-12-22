@@ -160,7 +160,8 @@ class FiberAiEngine {
         userMessage: String,
         imageBitmap: Bitmap? = null,
         voiceMode: Boolean = false,
-        strictNoEmoji: Boolean = true
+        strictNoEmoji: Boolean = true,
+        openAiApiKey: String = ""
     ): Flow<String> {
         val sysText = composeSystemInstruction(userName, voiceMode, strictNoEmoji)
 
@@ -170,7 +171,8 @@ class FiberAiEngine {
                 systemPrompt = sysText,
                 history = history,
                 userMessage = userMessage,
-                imageBitmap = imageBitmap
+                imageBitmap = imageBitmap,
+                apiKeyOverride = openAiApiKey
             )
         }
 
@@ -236,11 +238,17 @@ class FiberAiEngine {
 
     suspend fun analyzeText(
         inputText: String,
-        modelOption: FiberModelOption
+        modelOption: FiberModelOption,
+        openAiApiKey: String = ""
     ): NlpAnalysisResult {
-        val raw = if (modelOption.provider == AiProvider.OPENAI && modelOption.isAvailable) {
+        val raw = if (modelOption.provider == AiProvider.OPENAI && modelOption.isAvailable(openAiApiKey)) {
             val sys = "Output JSON with fields: summary, sentiment (Positive|Neutral|Negative|Mixed), sentimentScore (-1.0 to 1.0), tone, language, readingLevel, keyEntities (string[]), actionItems (string[]), polishedRewrite. Do not use emojis."
-            openAiClient.completeJson(modelOption.id, sys, inputText)
+            openAiClient.completeJson(
+                modelId = modelOption.id,
+                systemPrompt = sys,
+                userPrompt = inputText,
+                apiKeyOverride = openAiApiKey
+            )
         } else {
             executeAnalysisWithFailover(inputText)
         }

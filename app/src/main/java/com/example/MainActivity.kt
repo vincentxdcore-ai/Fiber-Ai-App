@@ -354,6 +354,8 @@ private fun FiberMainScaffold(
                                 settings = settings,
                                 onBackToChat = { viewModel.selectTab(FiberTab.CHAT) },
                                 onSelectModel = viewModel::selectModel,
+                                onSaveOpenAiApiKey = viewModel::saveOpenAiApiKey,
+                                onClearOpenAiApiKey = viewModel::clearOpenAiApiKey,
                                 onSaveProfile = viewModel::saveProfileChanges,
                                 onSignOut = onSignOut,
                                 onAutoSpeakChange = viewModel::updateAutoSpeak,
@@ -379,6 +381,7 @@ private fun FiberMainScaffold(
         if (showActionsSheet) {
             ComposerActionsSheet(
                 currentModelId = settings.selectedModelId,
+                customOpenAiKey = settings.openAiApiKey,
                 onDismiss = { showActionsSheet = false },
                 onPickPhoto = {
                     photoPickerLauncher.launch(

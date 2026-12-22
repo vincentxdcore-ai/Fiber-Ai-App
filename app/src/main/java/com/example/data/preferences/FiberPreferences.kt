@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.core.DeviceSecretCipher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -30,7 +31,8 @@ data class FiberSettings(
     val speechRate: Float = 1.0f,
     val speechPitch: Float = 1.0f,
     val strictNoEmoji: Boolean = true,
-    val themeMode: ThemeMode = ThemeMode.LIGHT
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val openAiApiKey: String = ""
 )
 
 class FiberPreferencesRepository(private val context: Context) {
@@ -47,11 +49,15 @@ class FiberPreferencesRepository(private val context: Context) {
         val SPEECH_PITCH = floatPreferencesKey("speech_pitch")
         val STRICT_NO_EMOJI = booleanPreferencesKey("strict_no_emoji")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val OPENAI_API_KEY_ENC = stringPreferencesKey("openai_api_key_enc")
     }
 
     val settings: Flow<FiberSettings> = context.fiberDataStore.data.map { prefs ->
         val rawTheme = prefs[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name
         val themeMode = runCatching { ThemeMode.valueOf(rawTheme) }.getOrDefault(ThemeMode.LIGHT)
+        val decodedApiKey = prefs[Keys.OPENAI_API_KEY_ENC]
+            ?.let(DeviceSecretCipher::decrypt)
+            .orEmpty()
         FiberSettings(
             unlockedUid = prefs[Keys.UNLOCKED_UID] ?: "",
             userName = prefs[Keys.USER_NAME] ?: "",
@@ -64,7 +70,8 @@ class FiberPreferencesRepository(private val context: Context) {
             speechRate = prefs[Keys.SPEECH_RATE] ?: 1.0f,
             speechPitch = prefs[Keys.SPEECH_PITCH] ?: 1.0f,
             strictNoEmoji = prefs[Keys.STRICT_NO_EMOJI] ?: true,
-            themeMode = themeMode
+            themeMode = themeMode,
+            openAiApiKey = decodedApiKey
         )
     }
 
@@ -84,6 +91,7 @@ class FiberPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.USER_NAME)
             prefs.remove(Keys.USER_EMAIL)
             prefs.remove(Keys.USER_AGE)
+            prefs.remove(Keys.OPENAI_API_KEY_ENC)
             prefs[Keys.ONBOARDING_DONE] = false
         }
     }
@@ -122,5 +130,19 @@ class FiberPreferencesRepository(private val context: Context) {
 
     suspend fun updateThemeMode(mode: ThemeMode) {
         context.fiberDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun updateOpenAiApiKey(apiKey: String) {
+        val clean = apiKey.trim()
+        context.fiberDataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(Keys.OPENAI_API_KEY_ENC)
+            } else {
+                val encrypted = DeviceSecretCipher.encrypt(clean)
+                if (encrypted.isNotEmpty()) {
+                    prefs[Keys.OPENAI_API_KEY_ENC] = encrypted
+                }
+            }
+        }
     }
 }

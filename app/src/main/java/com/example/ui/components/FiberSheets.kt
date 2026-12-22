@@ -236,6 +236,7 @@ fun FiberDrawerContent(
 @Composable
 fun ComposerActionsSheet(
     currentModelId: String,
+    customOpenAiKey: String = "",
     onDismiss: () -> Unit,
     onPickPhoto: () -> Unit,
     onOpenVoice: () -> Unit,
@@ -352,10 +353,11 @@ fun ComposerActionsSheet(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                                val available = option.isAvailable(customOpenAiKey)
                                 Text(
-                                    text = if (option.isAvailable) option.provider.displayName else "Needs OPENAI_API_KEY secret",
+                                    text = if (available) option.provider.displayName else "Enter API key in Voice & Engines",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (option.isAvailable) MaterialTheme.colorScheme.onSurfaceVariant else FiberTerracotta
+                                    color = if (available) MaterialTheme.colorScheme.onSurfaceVariant else FiberTerracotta
                                 )
                             }
                             if (selected) {

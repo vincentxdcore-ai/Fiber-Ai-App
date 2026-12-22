@@ -19,10 +19,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -40,6 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.ai.AiProvider
 import com.example.data.ai.FiberModelCatalog
@@ -55,6 +64,8 @@ fun ModelsAndVoiceScreen(
     settings: FiberSettings,
     onBackToChat: () -> Unit,
     onSelectModel: (String) -> Unit,
+    onSaveOpenAiApiKey: (String) -> Unit,
+    onClearOpenAiApiKey: () -> Unit,
     onSaveProfile: (String, Int) -> Unit,
     onSignOut: () -> Unit,
     onAutoSpeakChange: (Boolean) -> Unit,
@@ -68,7 +79,9 @@ fun ModelsAndVoiceScreen(
     BackHandler(onBack = onBackToChat)
 
     val colors = FiberThemeTokens.colors
-    val openAiReady = remember { openAiKeyConfigured() }
+    val openAiReady = remember(settings.openAiApiKey) { openAiKeyConfigured(settings.openAiApiKey) }
+    var apiKeyDraft by remember(settings.openAiApiKey) { mutableStateOf(settings.openAiApiKey) }
+    var showApiKey by remember { mutableStateOf(false) }
     var nameDraft by remember(settings.userName) { mutableStateOf(settings.userName) }
     var ageDraft by remember(settings.userAge) { mutableStateOf(settings.userAge?.toString().orEmpty()) }
 
@@ -108,7 +121,7 @@ fun ModelsAndVoiceScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -120,20 +133,122 @@ fun ModelsAndVoiceScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (openAiReady) "Connected" else "Key needed",
+                                text = when {
+                                    settings.openAiApiKey.isNotBlank() -> "Saved on device"
+                                    openAiReady -> "Connected"
+                                    else -> "Key needed"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                 color = if (openAiReady) colors.sage else FiberTerracotta
                             )
                         }
                         Text(
                             text = if (openAiReady) {
-                                "Direct streaming to GPT-4o, GPT-4o mini, and o3-mini is active via OPENAI_API_KEY."
+                                "Direct streaming to GPT-4o, GPT-4o mini, and o3-mini is ready. You can update or replace your API key below."
                             } else {
-                                "Set OPENAI_API_KEY in the AI Studio Secrets panel to unlock direct OpenAI streaming. Fiber Core works immediately with no key required."
+                                "Enter your OpenAI API key below to unlock direct OpenAI streaming. Fiber Core works immediately with no key required."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        OutlinedTextField(
+                            value = apiKeyDraft,
+                            onValueChange = { apiKeyDraft = it },
+                            singleLine = true,
+                            label = { Text("OpenAI API key") },
+                            placeholder = { Text("sk-...") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Key,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { showApiKey = !showApiKey }) {
+                                    Icon(
+                                        imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                        contentDescription = if (showApiKey) "Hide API key" else "Show API key",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = FiberTerracotta,
+                                unfocusedBorderColor = colors.border,
+                                focusedContainerColor = colors.sheet,
+                                unfocusedContainerColor = colors.sheet
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("openai_api_key_input")
+                        )
+
+                        val trimmedKey = apiKeyDraft.trim()
+                        val canSaveKey = trimmedKey.isNotEmpty() &&
+                            !trimmedKey.any { it.isWhitespace() } &&
+                            trimmedKey != settings.openAiApiKey
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = { if (canSaveKey) onSaveOpenAiApiKey(trimmedKey) },
+                                enabled = canSaveKey,
+                                shape = CircleShape,
+                                color = if (canSaveKey) colors.obsidian else colors.border,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("save_openai_api_key_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (trimmedKey == settings.openAiApiKey && trimmedKey.isNotEmpty()) {
+                                            "Key saved"
+                                        } else {
+                                            "Save API key"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (canSaveKey) colors.onObsidian else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (settings.openAiApiKey.isNotBlank()) {
+                                Surface(
+                                    onClick = {
+                                        apiKeyDraft = ""
+                                        onClearOpenAiApiKey()
+                                    },
+                                    shape = CircleShape,
+                                    color = colors.sheet,
+                                    border = BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("clear_openai_api_key_button")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 18.dp)
+                                    ) {
+                                        Text(
+                                            text = "Clear",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

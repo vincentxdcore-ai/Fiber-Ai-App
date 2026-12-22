@@ -16,16 +16,25 @@ data class FiberModelOption(
     val supportsVision: Boolean = true
 ) {
     val isAvailable: Boolean
-        get() = when (provider) {
-            AiProvider.GEMINI_BUILTIN -> true
-            AiProvider.OPENAI -> openAiKeyConfigured()
-        }
+        get() = isAvailable()
+
+    fun isAvailable(customOpenAiKey: String = ""): Boolean = when (provider) {
+        AiProvider.GEMINI_BUILTIN -> true
+        AiProvider.OPENAI -> openAiKeyConfigured(customOpenAiKey)
+    }
 }
 
-fun openAiKeyConfigured(): Boolean {
-    val key = BuildConfig.OPENAI_API_KEY.trim()
-    return key.isNotEmpty() && key != "MY_OPENAI_API_KEY"
+fun resolveOpenAiApiKey(customOpenAiKey: String = ""): String {
+    val userKey = customOpenAiKey.trim()
+    if (userKey.isNotEmpty() && userKey != "MY_OPENAI_API_KEY") {
+        return userKey
+    }
+    val envKey = BuildConfig.OPENAI_API_KEY.trim()
+    return if (envKey.isNotEmpty() && envKey != "MY_OPENAI_API_KEY") envKey else ""
 }
+
+fun openAiKeyConfigured(customOpenAiKey: String = ""): Boolean =
+    resolveOpenAiApiKey(customOpenAiKey).isNotEmpty()
 
 object FiberModelCatalog {
     val all: List<FiberModelOption> = listOf(

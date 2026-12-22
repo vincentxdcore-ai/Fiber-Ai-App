@@ -2,7 +2,6 @@ package com.example.data.ai
 
 import android.graphics.Bitmap
 import android.util.Base64
-import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -36,12 +35,13 @@ class OpenAiStreamingClient {
         systemPrompt: String,
         history: List<ChatTurn>,
         userMessage: String,
-        imageBitmap: Bitmap? = null
+        imageBitmap: Bitmap? = null,
+        apiKeyOverride: String = ""
     ): Flow<String> = flow {
-        val apiKey = BuildConfig.OPENAI_API_KEY.trim()
-        if (apiKey.isEmpty() || apiKey == "MY_OPENAI_API_KEY") {
+        val apiKey = resolveOpenAiApiKey(apiKeyOverride)
+        if (apiKey.isEmpty()) {
             throw OpenAiException(
-                "OpenAI access is not configured yet. Add OPENAI_API_KEY in the AI Studio Secrets panel, or switch to Fiber Core for instant built-in AI."
+                "OpenAI access is not configured yet. Enter your API key in Voice and Engines, or switch to Fiber Core."
             )
         }
 
@@ -132,12 +132,13 @@ class OpenAiStreamingClient {
     suspend fun completeJson(
         modelId: String,
         systemPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        apiKeyOverride: String = ""
     ): String = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.OPENAI_API_KEY.trim()
-        if (apiKey.isEmpty() || apiKey == "MY_OPENAI_API_KEY") {
+        val apiKey = resolveOpenAiApiKey(apiKeyOverride)
+        if (apiKey.isEmpty()) {
             throw OpenAiException(
-                "Add OPENAI_API_KEY in the AI Studio Secrets panel to run NLP analysis with OpenAI."
+                "Enter your OpenAI API key in Voice and Engines to run NLP analysis with OpenAI."
             )
         }
 
@@ -173,7 +174,7 @@ class OpenAiStreamingClient {
             JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
         }.getOrDefault("")
         return when (code) {
-            401 -> "OpenAI API key was rejected (401). Verify OPENAI_API_KEY in the Secrets panel."
+            401 -> "OpenAI API key was rejected (401). Check your API key in Voice and Engines."
             429 -> "OpenAI rate limit or quota reached (429). Switch to Fiber Core or retry shortly."
             404 -> parsed.ifBlank { "Selected OpenAI model is unavailable for this key." }
             else -> parsed.ifBlank { "OpenAI request failed with HTTP $code." }
