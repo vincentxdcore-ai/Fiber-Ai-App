@@ -79,10 +79,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Initialize Firebase before App Check or Auth runs
-        FirebaseApp.initializeApp(this)
-
+               FirebaseApp.initializeApp(this)
         // STEP 1: Configure App Check with launch intent before any UI or ViewModel creation.
         configureAppCheck(this, intent)
 
@@ -248,3 +245,182 @@ private fun FiberMainScaffold(
                         scope.launch { drawerState.close() }
                         viewModel.startNewChat()
                     },
+                    onSelectConversation = { convo ->
+                        scope.launch { drawerState.close() }
+                        viewModel.openConversation(convo)
+                    },
+                    onOpenModels = {
+                        scope.launch { drawerState.close() }
+                        viewModel.selectTab(FiberTab.MODELS)
+                    },
+                    onOpenStudio = {
+                        scope.launch { drawerState.close() }
+                        viewModel.selectTab(FiberTab.STUDIO)
+                    }
+                )
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.canvasOuter)
+                    .imePadding()
+            ) {
+                FiberTopBar(
+                    title = if (uiState.activeTab == FiberTab.CHAT && uiState.messages.isNotEmpty()) uiState.activeTitle else "",
+                    isIncognito = uiState.isIncognito,
+                    isSearchOpen = uiState.isSearchOpen,
+                    searchQuery = uiState.searchQuery,
+                    showSearchAndIncognito = uiState.activeTab == FiberTab.CHAT || uiState.activeTab == FiberTab.HISTORY,
+                    onMenuClick = { scope.launch { drawerState.open() } },
+                    onSearchToggle = { open ->
+                        viewModel.toggleSearch(open)
+                        if (open && uiState.activeTab == FiberTab.CHAT) {
+                            viewModel.selectTab(FiberTab.HISTORY)
+                        }
+                    },
+                    onSearchQueryChange = viewModel::updateSearchQuery,
+                    onIncognitoToggle = {
+                        viewModel.selectTab(FiberTab.CHAT)
+                        viewModel.toggleIncognito()
+                    }
+                )
+
+                // Rounded white central sheet matching the reference screenshot
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = colors.sheet
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        when (uiState.activeTab) {
+                            FiberTab.CHAT -> {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        ChatScreen(
+                                            userName = settings.userName,
+                                            messages = uiState.messages,
+                                            isGenerating = uiState.isGenerating,
+                                            streamingMessageId = uiState.streamingMessageId,
+                                            isIncognito = uiState.isIncognito,
+                                            activeModelShortName = currentModel.shortName,
+                                            errorMessage = uiState.errorMessage,
+                                            statusNotice = uiState.statusNotice,
+                                            onSpeakMessage = viewModel::speakMessage,
+                                            onDismissBanner = viewModel::clearError
+                                        )
+                                    }
+                                    FiberComposerBar(
+                                        inputText = uiState.inputText,
+                                        attachedImageUri = uiState.attachedImageUri,
+                                        isGenerating = uiState.isGenerating,
+                                        isListening = voiceState is VoiceRuntimeState.Listening && !uiState.isVoiceOverlayOpen,
+                                        onInputChange = viewModel::updateInputText,
+                                        onRemoveAttachment = { viewModel.attachImage(null) },
+                                        onPlusClick = { showActionsSheet = true },
+                                        onDictateClick = { requestVoiceAccess(liveOverlay = false) },
+                                        onLiveVoiceClick = { requestVoiceAccess(liveOverlay = true) },
+                                        onSendClick = { viewModel.sendMessage() },
+                                        onStopClick = viewModel::stopGeneration,
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
+                                    )
+                                }
+                            }
+
+                            FiberTab.HISTORY -> HistoryScreen(
+                                conversations = conversations,
+                                searchQuery = uiState.searchQuery,
+                                onBackToChat = { viewModel.selectTab(FiberTab.CHAT) },
+                                onNewChat = viewModel::startNewChat,
+                                onOpenConversation = viewModel::openConversation,
+                                onTogglePin = viewModel::togglePin,
+                                onRename = viewModel::renameConversation,
+                                onDelete = viewModel::deleteConversation,
+                                onClearAll = viewModel::clearAllHistory
+                            )
+
+                            FiberTab.STUDIO -> StudioScreen(
+                                nlpInput = uiState.nlpInputText,
+                                nlpState = uiState.nlpState,
+                                artifacts = artifacts,
+                                onBackToChat = { viewModel.selectTab(FiberTab.CHAT) },
+                                onNlpInputChange = viewModel::updateNlpInput,
+                                onRunAnalysis = viewModel::runNlpAnalysis,
+                                onDeleteArtifact = viewModel::deleteArtifact
+                            )
+
+                            FiberTab.MODELS -> ModelsAndVoiceScreen(
+                                settings = settings,
+                                onBackToChat = { viewModel.selectTab(FiberTab.CHAT) },
+                                onSelectModel = viewModel::selectModel,
+                                onSaveOpenAiApiKey = viewModel::saveOpenAiApiKey,
+                                onClearOpenAiApiKey = viewModel::clearOpenAiApiKey,
+                                onSaveProfile = viewModel::saveProfileChanges,
+                                onSignOut = onSignOut,
+                                onAutoSpeakChange = viewModel::updateAutoSpeak,
+                                onContinuousVoiceChange = viewModel::updateContinuousVoice,
+                                onSpeechRateChange = viewModel::updateSpeechRate,
+                                onSpeechPitchChange = viewModel::updateSpeechPitch,
+                                onStrictNoEmojiChange = viewModel::updateStrictNoEmoji,
+                                onThemeModeChange = viewModel::updateThemeMode,
+                                onTestVoice = viewModel::testVoiceSample
+                            )
+                        }
+                    }
+                }
+
+                FiberBottomNavigation(
+                    activeTab = uiState.activeTab,
+                    onSelectTab = viewModel::selectTab,
+                    modifier = Modifier.background(colors.canvasOuter)
+                )
+            }
+        }
+
+        if (showActionsSheet) {
+            ComposerActionsSheet(
+                currentModelId = settings.selectedModelId,
+                customOpenAiKey = settings.openAiApiKey,
+                onDismiss = { showActionsSheet = false },
+                onPickPhoto = {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onOpenVoice = { requestVoiceAccess(liveOverlay = true) },
+                onApplyQuickAction = { action ->
+                    val current = uiState.inputText.trim()
+                    viewModel.updateInputText(
+                        if (current.isBlank()) action.promptPrefix else action.promptPrefix + current
+                    )
+                },
+                onSelectModel = viewModel::selectModel
+            )
+        }
+
+        AnimatedVisibility(
+            visible = uiState.isVoiceOverlayOpen,
+            enter = fadeIn() + slideInVertically { it / 6 },
+            exit = fadeOut() + slideOutVertically { it / 6 },
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            LiveVoiceOverlay(
+                modelShortName = currentModel.shortName,
+                voiceState = voiceState,
+                transcript = uiState.voiceTranscript,
+                replyText = uiState.voiceReplyText,
+                isThinking = uiState.voiceIsThinking,
+                errorMessage = uiState.errorMessage,
+                onStartListening = { requestVoiceAccess(liveOverlay = true) },
+                onInterrupt = {
+                    viewModel.stopGeneration()
+                    viewModel.voiceManager.stopListening()
+                    viewModel.voiceManager.stopSpeaking()
+                },
+                onClose = viewModel::closeVoiceOverlay
+            )
+        }
+    }
+}
