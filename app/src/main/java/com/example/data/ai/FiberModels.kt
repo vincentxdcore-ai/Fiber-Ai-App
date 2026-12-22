@@ -1,9 +1,8 @@
 package com.example.data.ai
 
-import com.example.BuildConfig
-
 enum class AiProvider(val displayName: String) {
     GEMINI_BUILTIN("Fiber Core"),
+    CUSTOM_API("Custom API"),
     OPENAI("OpenAI")
 }
 
@@ -18,19 +17,16 @@ data class FiberModelOption(
     val isAvailable: Boolean
         get() = isAvailable()
 
-    fun isAvailable(customOpenAiKey: String = ""): Boolean = when (provider) {
+    fun isAvailable(customApiKey: String = ""): Boolean = when (provider) {
         AiProvider.GEMINI_BUILTIN -> true
-        AiProvider.OPENAI -> openAiKeyConfigured(customOpenAiKey)
+        AiProvider.CUSTOM_API -> ApiDetector.extractCleanKey(customApiKey).isNotEmpty()
+        AiProvider.OPENAI -> openAiKeyConfigured(customApiKey)
     }
 }
 
 fun resolveOpenAiApiKey(customOpenAiKey: String = ""): String {
-    val userKey = customOpenAiKey.trim()
-    if (userKey.isNotEmpty() && userKey != "MY_OPENAI_API_KEY") {
-        return userKey
-    }
-    val envKey = BuildConfig.OPENAI_API_KEY.trim()
-    return if (envKey.isNotEmpty() && envKey != "MY_OPENAI_API_KEY") envKey else ""
+    val clean = ApiDetector.extractCleanKey(customOpenAiKey)
+    return if (clean.isNotEmpty() && clean != "MY_OPENAI_API_KEY") clean else ""
 }
 
 fun openAiKeyConfigured(customOpenAiKey: String = ""): Boolean =
@@ -53,18 +49,25 @@ object FiberModelCatalog {
             description = "Ultra-low latency for brisk voice turns and quick drafting."
         ),
         FiberModelOption(
+            id = "custom-api",
+            displayName = "Custom API Model",
+            shortName = "Custom API",
+            provider = AiProvider.CUSTOM_API,
+            description = "Bring your own API key. Auto-detects OpenAI, Claude, Groq, OpenRouter, xAI, or Gemini and checks online status."
+        ),
+        FiberModelOption(
             id = "gpt-4o",
             displayName = "OpenAI GPT-4o",
             shortName = "GPT-4o",
             provider = AiProvider.OPENAI,
-            description = "Flagship OpenAI multimodal model via direct streaming API."
+            description = "Flagship OpenAI multimodal model using your blank-box API key."
         ),
         FiberModelOption(
             id = "gpt-4o-mini",
             displayName = "OpenAI GPT-4o mini",
             shortName = "4o mini",
             provider = AiProvider.OPENAI,
-            description = "Fast, lightweight OpenAI model for everyday dialogue and NLP."
+            description = "Fast, lightweight OpenAI model using your blank-box API key."
         ),
         FiberModelOption(
             id = "o3-mini",

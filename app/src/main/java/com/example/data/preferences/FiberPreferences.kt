@@ -32,7 +32,9 @@ data class FiberSettings(
     val speechPitch: Float = 1.0f,
     val strictNoEmoji: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
-    val openAiApiKey: String = ""
+    val openAiApiKey: String = "",
+    val customApiEndpoint: String = "",
+    val customModelName: String = ""
 )
 
 class FiberPreferencesRepository(private val context: Context) {
@@ -50,6 +52,8 @@ class FiberPreferencesRepository(private val context: Context) {
         val STRICT_NO_EMOJI = booleanPreferencesKey("strict_no_emoji")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val OPENAI_API_KEY_ENC = stringPreferencesKey("openai_api_key_enc")
+        val CUSTOM_API_ENDPOINT = stringPreferencesKey("custom_api_endpoint")
+        val CUSTOM_MODEL_NAME = stringPreferencesKey("custom_model_name")
     }
 
     val settings: Flow<FiberSettings> = context.fiberDataStore.data.map { prefs ->
@@ -71,7 +75,9 @@ class FiberPreferencesRepository(private val context: Context) {
             speechPitch = prefs[Keys.SPEECH_PITCH] ?: 1.0f,
             strictNoEmoji = prefs[Keys.STRICT_NO_EMOJI] ?: true,
             themeMode = themeMode,
-            openAiApiKey = decodedApiKey
+            openAiApiKey = decodedApiKey,
+            customApiEndpoint = prefs[Keys.CUSTOM_API_ENDPOINT] ?: "",
+            customModelName = prefs[Keys.CUSTOM_MODEL_NAME] ?: ""
         )
     }
 
@@ -92,6 +98,8 @@ class FiberPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.USER_EMAIL)
             prefs.remove(Keys.USER_AGE)
             prefs.remove(Keys.OPENAI_API_KEY_ENC)
+            prefs.remove(Keys.CUSTOM_API_ENDPOINT)
+            prefs.remove(Keys.CUSTOM_MODEL_NAME)
             prefs[Keys.ONBOARDING_DONE] = false
         }
     }
@@ -133,14 +141,36 @@ class FiberPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateOpenAiApiKey(apiKey: String) {
+        updateCustomApiConfig(apiKey = apiKey, customEndpoint = "", customModelName = "")
+    }
+
+    suspend fun updateCustomApiConfig(
+        apiKey: String,
+        customEndpoint: String,
+        customModelName: String
+    ) {
         val clean = apiKey.trim()
+        val cleanEndpoint = customEndpoint.trim().trimEnd('/')
+        val cleanModel = customModelName.trim()
         context.fiberDataStore.edit { prefs ->
             if (clean.isEmpty()) {
                 prefs.remove(Keys.OPENAI_API_KEY_ENC)
+                prefs.remove(Keys.CUSTOM_API_ENDPOINT)
+                prefs.remove(Keys.CUSTOM_MODEL_NAME)
             } else {
                 val encrypted = DeviceSecretCipher.encrypt(clean)
                 if (encrypted.isNotEmpty()) {
                     prefs[Keys.OPENAI_API_KEY_ENC] = encrypted
+                }
+                if (cleanEndpoint.isEmpty()) {
+                    prefs.remove(Keys.CUSTOM_API_ENDPOINT)
+                } else {
+                    prefs[Keys.CUSTOM_API_ENDPOINT] = cleanEndpoint
+                }
+                if (cleanModel.isEmpty()) {
+                    prefs.remove(Keys.CUSTOM_MODEL_NAME)
+                } else {
+                    prefs[Keys.CUSTOM_MODEL_NAME] = cleanModel
                 }
             }
         }

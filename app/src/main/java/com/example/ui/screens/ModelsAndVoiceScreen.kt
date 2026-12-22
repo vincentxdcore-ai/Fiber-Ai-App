@@ -19,13 +19,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,13 +41,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,21 +58,27 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.ai.AiProvider
+import com.example.data.ai.ApiCheckState
+import com.example.data.ai.ApiDetector
+import com.example.data.ai.DetectedApiProvider
 import com.example.data.ai.FiberModelCatalog
-import com.example.data.ai.openAiKeyConfigured
 import com.example.data.preferences.FiberSettings
 import com.example.data.preferences.ThemeMode
 import com.example.ui.theme.FiberTerracotta
 import com.example.ui.theme.FiberThemeTokens
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelsAndVoiceScreen(
     settings: FiberSettings,
+    apiCheckState: ApiCheckState,
     onBackToChat: () -> Unit,
     onSelectModel: (String) -> Unit,
-    onSaveOpenAiApiKey: (String) -> Unit,
-    onClearOpenAiApiKey: () -> Unit,
+    onCheckApiOnline: (String, String) -> Unit,
+    onResetApiCheck: () -> Unit,
+    onSaveCustomApiConfig: (String, String, String) -> Unit,
+    onClearCustomApiKey: () -> Unit,
     onSaveProfile: (String, Int) -> Unit,
     onSignOut: () -> Unit,
     onAutoSpeakChange: (Boolean) -> Unit,
@@ -79,11 +92,35 @@ fun ModelsAndVoiceScreen(
     BackHandler(onBack = onBackToChat)
 
     val colors = FiberThemeTokens.colors
-    val openAiReady = remember(settings.openAiApiKey) { openAiKeyConfigured(settings.openAiApiKey) }
-    var apiKeyDraft by remember(settings.openAiApiKey) { mutableStateOf(settings.openAiApiKey) }
+    val clipboard = LocalClipboardManager.current
+
+    // Blank box by default — never pre-filled with any existing or bundled key.
+    var apiKeyDraft by remember { mutableStateOf("") }
+    var endpointDraft by remember(settings.customApiEndpoint) { mutableStateOf(settings.customApiEndpoint) }
+    var modelDraft by remember(settings.customModelName) { mutableStateOf(settings.customModelName) }
     var showApiKey by remember { mutableStateOf(false) }
+    var showAdvancedFields by remember { mutableStateOf(false) }
+
     var nameDraft by remember(settings.userName) { mutableStateOf(settings.userName) }
     var ageDraft by remember(settings.userAge) { mutableStateOf(settings.userAge?.toString().orEmpty()) }
+
+    val draftDetection = remember(apiKeyDraft, endpointDraft) {
+        ApiDetector.detectProvider(apiKeyDraft, endpointDraft)
+    }
+    val savedDetection = remember(settings.openAiApiKey, settings.customApiEndpoint) {
+        if (settings.openAiApiKey.isNotBlank()) {
+            ApiDetector.detectProvider(settings.openAiApiKey, settings.customApiEndpoint)
+        } else {
+            null
+        }
+    }
+
+    LaunchedEffect(apiCheckState) {
+        if (apiCheckState is ApiCheckState.OnlineValid && modelDraft.isBlank()) {
+            modelDraft = apiCheckState.discoveredModels.firstOrNull()
+                ?: apiCheckState.provider.defaultModelId
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -102,20 +139,22 @@ fun ModelsAndVoiceScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Configure built-in real-time AI, OpenAI access, and spoken interaction.",
+                    text = "Connect your own API key via the protected blank box, check if it is online, or use Fiber Core.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // OpenAI Access Status Banner
+            // Protected Blank API Box, Reader, Auto-Detector & Live Online Checker
             item {
+                val hasProtectedKey = savedDetection != null
+                val cardHighlightSuccess = apiCheckState is ApiCheckState.OnlineValid || hasProtectedKey
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = if (openAiReady) colors.sageSoft else colors.terracottaSoft,
+                    color = if (cardHighlightSuccess) colors.sageSoft else colors.subtleSurface,
                     border = BorderStroke(
                         1.dp,
-                        if (openAiReady) colors.sage.copy(alpha = 0.25f) else FiberTerracotta.copy(alpha = 0.25f)
+                        if (cardHighlightSuccess) colors.sage.copy(alpha = 0.30f) else colors.border
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -125,39 +164,98 @@ fun ModelsAndVoiceScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "OpenAI Access",
+                                text = "API Reader & Online Checker",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            val statusChipText = when (apiCheckState) {
+                                is ApiCheckState.Checking -> "Checking..."
+                                is ApiCheckState.OnlineValid -> "Online • ${apiCheckState.latencyMs}ms"
+                                is ApiCheckState.OnlineInvalidKey -> "Rejected"
+                                is ApiCheckState.OnlineRateLimited -> "Rate-limited"
+                                is ApiCheckState.OfflineOrError -> "Offline"
+                                ApiCheckState.Idle -> when {
+                                    hasProtectedKey -> "Protected"
+                                    draftDetection.provider != DetectedApiProvider.UNKNOWN -> draftDetection.provider.displayName
+                                    else -> "Blank box"
+                                }
+                            }
+                            val statusChipColor = when (apiCheckState) {
+                                is ApiCheckState.OnlineValid -> colors.sage
+                                is ApiCheckState.OnlineInvalidKey,
+                                is ApiCheckState.OfflineOrError -> MaterialTheme.colorScheme.error
+                                is ApiCheckState.OnlineRateLimited,
+                                is ApiCheckState.Checking -> FiberTerracotta
+                                ApiCheckState.Idle -> if (hasProtectedKey) colors.sage else FiberTerracotta
+                            }
                             Text(
-                                text = when {
-                                    settings.openAiApiKey.isNotBlank() -> "Saved on device"
-                                    openAiReady -> "Connected"
-                                    else -> "Key needed"
-                                },
+                                text = statusChipText,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = if (openAiReady) colors.sage else FiberTerracotta
+                                color = statusChipColor,
+                                modifier = Modifier.testTag("api_status_badge")
                             )
                         }
+
                         Text(
-                            text = if (openAiReady) {
-                                "Direct streaming to GPT-4o, GPT-4o mini, and o3-mini is ready. You can update or replace your API key below."
-                            } else {
-                                "Enter your OpenAI API key below to unlock direct OpenAI streaming. Fiber Core works immediately with no key required."
-                            },
+                            text = "Paste an API key below to auto-detect the provider and test if it is online. Keys stay encrypted on your device and are never pre-filled.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
+                        if (savedDetection != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.sheet,
+                                border = BorderStroke(1.dp, colors.sage.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Saved: ${savedDetection.provider.displayName} (${savedDetection.maskedKey})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        val activeModel = settings.customModelName
+                                            .ifBlank { savedDetection.provider.defaultModelId }
+                                        Text(
+                                            text = "Model: $activeModel",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            apiKeyDraft = ""
+                                            onClearCustomApiKey()
+                                        },
+                                        modifier = Modifier.testTag("clear_openai_api_key_button")
+                                    ) {
+                                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+
                         OutlinedTextField(
                             value = apiKeyDraft,
-                            onValueChange = { apiKeyDraft = it },
+                            onValueChange = {
+                                apiKeyDraft = it
+                                onResetApiCheck()
+                            },
                             singleLine = true,
-                            label = { Text("OpenAI API key") },
-                            placeholder = { Text("sk-...") },
+                            label = { Text("API key box (blank)") },
+                            placeholder = { Text("Paste key, Bearer token, or .env line") },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Outlined.Key,
@@ -166,12 +264,29 @@ fun ModelsAndVoiceScreen(
                                 )
                             },
                             trailingIcon = {
-                                IconButton(onClick = { showApiKey = !showApiKey }) {
-                                    Icon(
-                                        imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                        contentDescription = if (showApiKey) "Hide API key" else "Show API key",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            val clip = clipboard.getText()?.text.orEmpty()
+                                            if (clip.isNotBlank()) {
+                                                apiKeyDraft = clip
+                                                onResetApiCheck()
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ContentPaste,
+                                            contentDescription = "Paste API key",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { showApiKey = !showApiKey }) {
+                                        Icon(
+                                            imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = if (showApiKey) "Hide API key" else "Show API key",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             },
                             visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
@@ -191,20 +306,212 @@ fun ModelsAndVoiceScreen(
                                 .testTag("openai_api_key_input")
                         )
 
-                        val trimmedKey = apiKeyDraft.trim()
-                        val canSaveKey = trimmedKey.isNotEmpty() &&
-                            !trimmedKey.any { it.isWhitespace() } &&
-                            trimmedKey != settings.openAiApiKey
+                        if (apiKeyDraft.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.sheet,
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = draftDetection.confidenceLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (draftDetection.provider != DetectedApiProvider.UNKNOWN) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        FiberTerracotta
+                                    },
+                                    modifier = Modifier
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                        .testTag("api_auto_detect_label")
+                                )
+                            }
+                        }
+
+                        // Live Online Check Status Card
+                        when (apiCheckState) {
+                            is ApiCheckState.OnlineValid -> {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.sheet,
+                                    border = BorderStroke(1.dp, colors.sage.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = apiCheckState.summary,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.sage,
+                                            modifier = Modifier.testTag("api_online_result_text")
+                                        )
+                                        if (apiCheckState.discoveredModels.isNotEmpty()) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                apiCheckState.discoveredModels.take(6).forEach { modelId ->
+                                                    val isPicked = modelDraft == modelId
+                                                    Surface(
+                                                        onClick = { modelDraft = modelId },
+                                                        shape = CircleShape,
+                                                        color = if (isPicked) colors.terracottaSoft else colors.subtleSurface,
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            if (isPicked) FiberTerracotta else colors.border
+                                                        ),
+                                                        modifier = Modifier.height(48.dp)
+                                                    ) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = modelId,
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            is ApiCheckState.OnlineInvalidKey -> {
+                                Text(
+                                    text = apiCheckState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("api_online_result_text")
+                                )
+                            }
+                            is ApiCheckState.OnlineRateLimited -> {
+                                Text(
+                                    text = apiCheckState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FiberTerracotta,
+                                    modifier = Modifier.testTag("api_online_result_text")
+                                )
+                            }
+                            is ApiCheckState.OfflineOrError -> {
+                                Text(
+                                    text = apiCheckState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("api_online_result_text")
+                                )
+                            }
+                            is ApiCheckState.Checking, ApiCheckState.Idle -> Unit
+                        }
+
+                        TextButton(
+                            onClick = { showAdvancedFields = !showAdvancedFields },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text(
+                                text = if (showAdvancedFields) "Hide endpoint & model ID" else "Endpoint & model ID (optional)",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (showAdvancedFields) {
+                            OutlinedTextField(
+                                value = modelDraft,
+                                onValueChange = { modelDraft = it },
+                                singleLine = true,
+                                label = { Text("Model ID (auto-detected if blank)") },
+                                placeholder = {
+                                    Text(
+                                        draftDetection.provider.defaultModelId
+                                            .ifBlank { "e.g. gpt-4o-mini, claude-3-5-sonnet-latest" }
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = FiberTerracotta,
+                                    unfocusedBorderColor = colors.border,
+                                    focusedContainerColor = colors.sheet,
+                                    unfocusedContainerColor = colors.sheet
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = endpointDraft,
+                                onValueChange = {
+                                    endpointDraft = it
+                                    onResetApiCheck()
+                                },
+                                singleLine = true,
+                                label = { Text("Custom HTTPS base URL (optional)") },
+                                placeholder = { Text("https://api.openai.com/v1") },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = FiberTerracotta,
+                                    unfocusedBorderColor = colors.border,
+                                    focusedContainerColor = colors.sheet,
+                                    unfocusedContainerColor = colors.sheet
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        val keyForCheck = if (apiKeyDraft.isNotBlank()) apiKeyDraft else settings.openAiApiKey
+                        val isChecking = apiCheckState is ApiCheckState.Checking
+                        val canCheck = !isChecking && ApiDetector.extractCleanKey(keyForCheck).isNotEmpty()
+                        val canSave = ApiDetector.extractCleanKey(apiKeyDraft).isNotEmpty() &&
+                            draftDetection.provider != DetectedApiProvider.UNKNOWN
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Surface(
-                                onClick = { if (canSaveKey) onSaveOpenAiApiKey(trimmedKey) },
-                                enabled = canSaveKey,
+                                onClick = {
+                                    if (canCheck) onCheckApiOnline(keyForCheck, endpointDraft)
+                                },
+                                enabled = canCheck,
                                 shape = CircleShape,
-                                color = if (canSaveKey) colors.obsidian else colors.border,
+                                color = colors.sheet,
+                                border = BorderStroke(1.dp, if (canCheck) FiberTerracotta else colors.border),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("check_api_online_button")
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isChecking) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = FiberTerracotta
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    }
+                                    Text(
+                                        text = if (isChecking) "Checking..." else "Check online",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (canCheck) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    if (canSave) {
+                                        onSaveCustomApiConfig(apiKeyDraft, endpointDraft, modelDraft)
+                                        apiKeyDraft = ""
+                                    }
+                                },
+                                enabled = canSave,
+                                shape = CircleShape,
+                                color = if (canSave) colors.obsidian else colors.border,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -212,40 +519,10 @@ fun ModelsAndVoiceScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = if (trimmedKey == settings.openAiApiKey && trimmedKey.isNotEmpty()) {
-                                            "Key saved"
-                                        } else {
-                                            "Save API key"
-                                        },
+                                        text = "Save & use model",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = if (canSaveKey) colors.onObsidian else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (canSave) colors.onObsidian else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
-                            }
-
-                            if (settings.openAiApiKey.isNotBlank()) {
-                                Surface(
-                                    onClick = {
-                                        apiKeyDraft = ""
-                                        onClearOpenAiApiKey()
-                                    },
-                                    shape = CircleShape,
-                                    color = colors.sheet,
-                                    border = BorderStroke(1.dp, colors.border),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("clear_openai_api_key_button")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 18.dp)
-                                    ) {
-                                        Text(
-                                            text = "Clear",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -291,10 +568,20 @@ fun ModelsAndVoiceScreen(
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
+                                        val badgeText = when (option.provider) {
+                                            AiProvider.GEMINI_BUILTIN -> "Built-in"
+                                            AiProvider.CUSTOM_API -> if (savedDetection != null) savedDetection.provider.displayName else "Needs API"
+                                            AiProvider.OPENAI -> if (option.isAvailable(settings.openAiApiKey)) "OpenAI" else "Needs API"
+                                        }
+                                        val badgeColor = when (option.provider) {
+                                            AiProvider.GEMINI_BUILTIN -> colors.inkMuted
+                                            AiProvider.CUSTOM_API -> if (savedDetection != null) colors.sage else FiberTerracotta
+                                            AiProvider.OPENAI -> FiberTerracotta
+                                        }
                                         Text(
-                                            text = if (option.provider == AiProvider.OPENAI) "OpenAI" else "Built-in",
+                                            text = badgeText,
                                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                            color = if (option.provider == AiProvider.OPENAI) FiberTerracotta else colors.inkMuted
+                                            color = badgeColor
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(3.dp))

@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.GreetingHelper
+import com.example.data.ai.AiProvider
 import com.example.data.ai.FiberModelCatalog
 import com.example.data.ai.FiberModelOption
 import com.example.data.ai.NlpQuickAction
@@ -354,8 +355,13 @@ fun ComposerActionsSheet(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 val available = option.isAvailable(customOpenAiKey)
+                                val subLabel = when {
+                                    available -> option.provider.displayName
+                                    option.provider == AiProvider.CUSTOM_API -> "Requires API key in blank box"
+                                    else -> "Enter API key in Voice & Engines"
+                                }
                                 Text(
-                                    text = if (available) option.provider.displayName else "Enter API key in Voice & Engines",
+                                    text = subLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (available) MaterialTheme.colorScheme.onSurfaceVariant else FiberTerracotta
                                 )

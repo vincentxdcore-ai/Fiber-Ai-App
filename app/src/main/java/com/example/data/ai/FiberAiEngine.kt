@@ -33,6 +33,7 @@ class FiberAiEngine {
     }
 
     private val openAiClient = OpenAiStreamingClient()
+    private val customApiClient = CustomApiClient()
 
     private fun composeSystemInstruction(
         userName: String,
@@ -161,9 +162,23 @@ class FiberAiEngine {
         imageBitmap: Bitmap? = null,
         voiceMode: Boolean = false,
         strictNoEmoji: Boolean = true,
-        openAiApiKey: String = ""
+        openAiApiKey: String = "",
+        customApiEndpoint: String = "",
+        customModelName: String = ""
     ): Flow<String> {
         val sysText = composeSystemInstruction(userName, voiceMode, strictNoEmoji)
+
+        if (modelOption.provider == AiProvider.CUSTOM_API) {
+            return customApiClient.streamChat(
+                apiKey = openAiApiKey,
+                customEndpoint = customApiEndpoint,
+                customModelName = customModelName,
+                systemPrompt = sysText,
+                history = history,
+                userMessage = userMessage,
+                imageBitmap = imageBitmap
+            )
+        }
 
         if (modelOption.provider == AiProvider.OPENAI) {
             return openAiClient.streamChat(
@@ -239,18 +254,30 @@ class FiberAiEngine {
     suspend fun analyzeText(
         inputText: String,
         modelOption: FiberModelOption,
-        openAiApiKey: String = ""
+        openAiApiKey: String = "",
+        customApiEndpoint: String = "",
+        customModelName: String = ""
     ): NlpAnalysisResult {
-        val raw = if (modelOption.provider == AiProvider.OPENAI && modelOption.isAvailable(openAiApiKey)) {
-            val sys = "Output JSON with fields: summary, sentiment (Positive|Neutral|Negative|Mixed), sentimentScore (-1.0 to 1.0), tone, language, readingLevel, keyEntities (string[]), actionItems (string[]), polishedRewrite. Do not use emojis."
-            openAiClient.completeJson(
-                modelId = modelOption.id,
-                systemPrompt = sys,
-                userPrompt = inputText,
-                apiKeyOverride = openAiApiKey
-            )
-        } else {
-            executeAnalysisWithFailover(inputText)
+        val sys = "Output JSON with fields: summary, sentiment (Positive|Neutral|Negative|Mixed), sentimentScore (-1.0 to 1.0), tone, language, readingLevel, keyEntities (string[]), actionItems (string[]), polishedRewrite. Do not use emojis."
+        val raw = when {
+            modelOption.provider == AiProvider.CUSTOM_API && modelOption.isAvailable(openAiApiKey) -> {
+                customApiClient.completeJson(
+                    apiKey = openAiApiKey,
+                    customEndpoint = customApiEndpoint,
+                    customModelName = customModelName,
+                    systemPrompt = sys,
+                    userPrompt = inputText
+                )
+            }
+            modelOption.provider == AiProvider.OPENAI && modelOption.isAvailable(openAiApiKey) -> {
+                openAiClient.completeJson(
+                    modelId = modelOption.id,
+                    systemPrompt = sys,
+                    userPrompt = inputText,
+                    apiKeyOverride = openAiApiKey
+                )
+            }
+            else -> executeAnalysisWithFailover(inputText)
         }
 
         if (raw.isBlank()) {

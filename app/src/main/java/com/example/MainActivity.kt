@@ -353,10 +353,20 @@ private fun FiberMainScaffold(
 
                             FiberTab.MODELS -> ModelsAndVoiceScreen(
                                 settings = settings,
+                                apiCheckState = uiState.apiCheckState,
                                 onBackToChat = { viewModel.selectTab(FiberTab.CHAT) },
                                 onSelectModel = viewModel::selectModel,
-                                onSaveOpenAiApiKey = viewModel::saveOpenAiApiKey,
-                                onClearOpenAiApiKey = viewModel::clearOpenAiApiKey,
+                                onCheckApiOnline = viewModel::checkApiOnline,
+                                onResetApiCheck = viewModel::resetApiCheckState,
+                                onSaveCustomApiConfig = { rawKey, endpoint, model ->
+                                    viewModel.saveCustomApiConfig(
+                                        rawKey = rawKey,
+                                        customEndpoint = endpoint,
+                                        customModelName = model,
+                                        activateCustomModel = true
+                                    )
+                                },
+                                onClearCustomApiKey = viewModel::clearOpenAiApiKey,
                                 onSaveProfile = viewModel::saveProfileChanges,
                                 onSignOut = onSignOut,
                                 onAutoSpeakChange = viewModel::updateAutoSpeak,

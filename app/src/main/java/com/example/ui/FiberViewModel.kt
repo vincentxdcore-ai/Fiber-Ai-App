@@ -6,7 +6,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.EmojiSanitizer
 import com.example.data.FiberRepository
+import com.example.data.ai.ApiCheckState
+import com.example.data.ai.ApiDetector
+import com.example.data.ai.ApiHealthChecker
 import com.example.data.ai.ChatTurn
+import com.example.data.ai.DetectedApiProvider
 import com.example.data.ai.FiberAiEngine
 import com.example.data.ai.FiberModelCatalog
 import com.example.data.ai.FiberModelOption
@@ -68,7 +72,8 @@ data class FiberUiState(
     val voiceIsThinking: Boolean = false,
     val nlpInputText: String = "",
     val nlpState: NlpStudioUiState = NlpStudioUiState.Idle,
-    val selectedArtifactId: String? = null
+    val selectedArtifactId: String? = null,
+    val apiCheckState: ApiCheckState = ApiCheckState.Idle
 )
 
 class FiberViewModel(
@@ -266,18 +271,83 @@ class FiberViewModel(
     }
 
     fun saveOpenAiApiKey(rawKey: String) {
-        val clean = rawKey.trim()
-        if (clean.isEmpty() || clean.any { it.isWhitespace() }) {
+        saveCustomApiConfig(
+            rawKey = rawKey,
+            customEndpoint = "",
+            customModelName = "",
+            activateCustomModel = false
+        )
+    }
+
+    fun checkApiOnline(rawInput: String, customEndpoint: String) {
+        val cleanKey = ApiDetector.extractCleanKey(rawInput)
+        if (cleanKey.isEmpty()) {
             _uiState.update {
-                it.copy(errorMessage = "Enter a valid API key with no spaces.")
+                it.copy(
+                    apiCheckState = ApiCheckState.OfflineOrError(
+                        provider = DetectedApiProvider.UNKNOWN,
+                        message = "The API box is blank. Paste or type an API key first."
+                    )
+                )
             }
             return
         }
+        val detected = ApiDetector.detectProvider(cleanKey, customEndpoint)
+        _uiState.update {
+            it.copy(apiCheckState = ApiCheckState.Checking(detected.provider.displayName))
+        }
         viewModelScope.launch {
-            preferences.updateOpenAiApiKey(clean)
+            val result = ApiHealthChecker.checkOnline(cleanKey, customEndpoint)
+            _uiState.update { it.copy(apiCheckState = result) }
+        }
+    }
+
+    fun resetApiCheckState() {
+        if (_uiState.value.apiCheckState !is ApiCheckState.Idle) {
+            _uiState.update { it.copy(apiCheckState = ApiCheckState.Idle) }
+        }
+    }
+
+    fun saveCustomApiConfig(
+        rawKey: String,
+        customEndpoint: String,
+        customModelName: String,
+        activateCustomModel: Boolean = true
+    ) {
+        val cleanKey = ApiDetector.extractCleanKey(rawKey)
+        if (cleanKey.isEmpty() || cleanKey.any { it.isWhitespace() }) {
+            _uiState.update {
+                it.copy(errorMessage = "Enter a valid API key in the blank box.")
+            }
+            return
+        }
+        val rawEndpoint = customEndpoint.trim()
+        if (rawEndpoint.isNotEmpty() && !rawEndpoint.startsWith("https://", ignoreCase = true)) {
+            _uiState.update {
+                it.copy(errorMessage = "Custom endpoint must use https:// to protect your API key.")
+            }
+            return
+        }
+        val detection = ApiDetector.detectProvider(cleanKey, rawEndpoint)
+        if (detection.provider == DetectedApiProvider.UNKNOWN) {
+            _uiState.update {
+                it.copy(errorMessage = "Could not auto-detect provider. Add an https:// base URL or check your key.")
+            }
+            return
+        }
+        val resolvedModel = customModelName.trim().ifBlank { detection.provider.defaultModelId }
+        viewModelScope.launch {
+            preferences.updateCustomApiConfig(
+                apiKey = cleanKey,
+                customEndpoint = rawEndpoint,
+                customModelName = resolvedModel
+            )
+            if (activateCustomModel) {
+                preferences.updateSelectedModel("custom-api")
+            }
             _uiState.update {
                 it.copy(
-                    statusNotice = "OpenAI API key saved securely on this device.",
+                    statusNotice = "Protected ${detection.provider.displayName} key saved on device.",
                     errorMessage = null
                 )
             }
@@ -286,10 +356,11 @@ class FiberViewModel(
 
     fun clearOpenAiApiKey() {
         viewModelScope.launch {
-            preferences.updateOpenAiApiKey("")
+            preferences.updateCustomApiConfig("", "", "")
             _uiState.update {
                 it.copy(
-                    statusNotice = "Saved OpenAI API key removed.",
+                    apiCheckState = ApiCheckState.Idle,
+                    statusNotice = "Saved API key cleared from device.",
                     errorMessage = null
                 )
             }
@@ -432,7 +503,9 @@ class FiberViewModel(
                     imageBitmap = bitmap,
                     voiceMode = fromVoice,
                     strictNoEmoji = pref.strictNoEmoji,
-                    openAiApiKey = pref.openAiApiKey
+                    openAiApiKey = pref.openAiApiKey,
+                    customApiEndpoint = pref.customApiEndpoint,
+                    customModelName = pref.customModelName
                 ).collect { delta ->
                     accumulated.append(delta)
                     val display = EmojiSanitizer.sanitize(accumulated.toString(), pref.strictNoEmoji)
@@ -587,7 +660,9 @@ class FiberViewModel(
                 val rawResult = aiEngine.analyzeText(
                     inputText = text,
                     modelOption = model,
-                    openAiApiKey = settings.value.openAiApiKey
+                    openAiApiKey = settings.value.openAiApiKey,
+                    customApiEndpoint = settings.value.customApiEndpoint,
+                    customModelName = settings.value.customModelName
                 )
                 val cleanResult = if (settings.value.strictNoEmoji) {
                     rawResult.copy(
