@@ -47,6 +47,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.configureAppCheck
+import com.example.core.ensureFirebaseInitialized
 import com.example.data.ai.FiberModelCatalog
 import com.example.data.preferences.FiberPreferencesRepository
 import com.example.data.preferences.FiberSettings
@@ -62,6 +63,7 @@ import com.example.ui.components.ComposerActionsSheet
 import com.example.ui.components.FiberBottomNavigation
 import com.example.ui.components.FiberComposerBar
 import com.example.ui.components.FiberDrawerContent
+import com.example.ui.components.FiberStarburstEmblem
 import com.example.ui.components.FiberTopBar
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.HistoryScreen
@@ -72,15 +74,15 @@ import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.FiberTheme
 import com.example.ui.theme.FiberThemeTokens
 import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-               FirebaseApp.initializeApp(this)
-        // STEP 1: Configure App Check with launch intent before any UI or ViewModel creation.
+
+        // STEP 1: Ensure FirebaseApp and App Check are configured before any UI or ViewModel creation.
+        ensureFirebaseInitialized(this)
         configureAppCheck(this, intent)
 
         enableEdgeToEdge()
@@ -93,6 +95,42 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun FiberAppRoot() {
     val context = LocalContext.current
+    val firebaseReady = remember(context) { ensureFirebaseInitialized(context) }
+
+    if (!firebaseReady) {
+        FiberTheme(darkTheme = isSystemInDarkTheme()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(FiberThemeTokens.colors.canvasOuter)
+                    .padding(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    FiberStarburstEmblem(size = 84.dp)
+                    androidx.compose.foundation.layout.Spacer(
+                        modifier = Modifier.padding(top = 18.dp)
+                    )
+                    androidx.compose.material3.Text(
+                        text = "Firebase configuration missing",
+                        style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+                    )
+                    androidx.compose.foundation.layout.Spacer(
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                    androidx.compose.material3.Text(
+                        text = "Make sure app/google-services.json is included in this APK build and try again.",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+            }
+        }
+        return
+    }
+
     val scope = rememberCoroutineScope()
     val preferences = remember(context) { FiberPreferencesRepository(context.applicationContext) }
     val userProfileRepo = remember(context) { UserProfileRepository(context.applicationContext) }

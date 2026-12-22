@@ -3,6 +3,7 @@ package com.example.data.ai
 import android.graphics.Bitmap
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -56,17 +57,29 @@ class FiberAiEngine {
         return parts.joinToString(" ")
     }
 
+    private fun requireFirebaseReady() {
+        val ready = runCatching { FirebaseApp.getInstance() }.getOrNull() != null
+        if (!ready) {
+            throw IllegalStateException(
+                "Firebase AI is not initialized in this APK build. Rebuild with app/google-services.json included, or switch to Custom API Model."
+            )
+        }
+    }
+
     private fun buildChatModel(
         modelId: String,
         level: ThinkingLevel,
         systemText: String
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelId,
-        systemInstruction = content { text(systemText) },
-        generationConfig = generationConfig {
-            thinkingConfig = thinkingConfig { thinkingLevel = level }
-        }
-    )
+    ): GenerativeModel {
+        requireFirebaseReady()
+        return Firebase.ai.generativeModel(
+            modelName = modelId,
+            systemInstruction = content { text(systemText) },
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = level }
+            }
+        )
+    }
 
     private val analysisSchema = Schema.obj(
         properties = mapOf(
@@ -127,6 +140,7 @@ class FiberAiEngine {
     }
 
     private suspend fun executeAnalysisWithFailover(inputText: String): String {
+        requireFirebaseReady()
         val prompt = "Analyze this passage and return structured JSON metrics:\n\n$inputText"
         try {
             return withTimeout(PRIMARY_TIMEOUT_MS) {
