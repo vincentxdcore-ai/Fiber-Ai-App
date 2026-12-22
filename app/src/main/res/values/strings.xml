@@ -1,17 +1,1 @@
-<resources>
-    <string name="app_name">Fiber</string>
-    <string name="ask_fiber_hint">Ask Fiber</string>
-    <string name="cd_open_drawer">Open conversations menu</string>
-    <string name="cd_search_chats">Search conversations</string>
-    <string name="cd_toggle_incognito">Toggle private incognito chat</string>
-    <string name="cd_add_attachment">Add attachment or quick action</string>
-    <string name="cd_voice_dictation">Dictate message</string>
-    <string name="cd_live_voice">Start live voice conversation</string>
-    <string name="cd_send_message">Send message</string>
-    <string name="cd_stop_generation">Stop generating response</string>
-    <string name="cd_tab_chat">Chat</string>
-    <string name="cd_tab_history">Conversations</string>
-    <string name="cd_tab_studio">NLP Studio and Artifacts</string>
-    <string name="cd_tab_tools">Voice and Models</string>
-    <string name="cd_fiber_emblem">Fiber emblem</string>
-</resources>
+<string name="default_web_client_id" translatable="false">placeholder-id</string>
