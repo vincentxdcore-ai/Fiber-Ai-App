@@ -1,1 +1,4 @@
-<string name="default_web_client_id" translatable="false">placeholder-id</string>
+<resources>
+    <string name="app_name">Fiber AI</string>
+    <string name="default_web_client_id" translatable="false">placeholder-id</string>
+</resources>
