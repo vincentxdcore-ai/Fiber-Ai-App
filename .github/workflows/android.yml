@@ -26,16 +26,9 @@ jobs:
             yes | "$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
           fi
 
-      - name: Restore Debug Keystore
-        env:
-          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+      - name: Check Debug Keystore
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > debug.keystore
-          else
-            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set, using a temporary key"
-            keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          test -f debug.keystore || { echo "::error::debug.keystore is missing"; exit 1; }
           keytool -list -v -keystore debug.keystore -storepass android | grep 'SHA1:'
 
       - name: Set up Gradle Wrapper 9.3.1 & Build APK
