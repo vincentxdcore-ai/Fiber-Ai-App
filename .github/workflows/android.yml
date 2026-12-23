@@ -25,6 +25,25 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Locate Android project root
+        id: locate
+        shell: bash
+        run: |
+          if [ -f "gradlew" ]; then
+            ROOT="."
+          elif [ -f "Fiber-Ai-App/gradlew" ]; then
+            ROOT="Fiber-Ai-App"
+          else
+            FOUND_GRADLEW=$(find . -maxdepth 3 -name "gradlew" | head -n 1 || true)
+            if [ -n "$FOUND_GRADLEW" ]; then
+              ROOT="$(dirname "$FOUND_GRADLEW")"
+            else
+              ROOT="."
+            fi
+          fi
+          echo "project_root=$ROOT" >> "$GITHUB_OUTPUT"
+          echo "Using project root: $ROOT"
+
       - name: Restore Debug Keystore
         shell: bash
         run: |
@@ -33,10 +52,10 @@ jobs:
 
           if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
             echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE"
-          elif [ -f "keystore/debug.keystore" ]; then
-            cp "keystore/debug.keystore" "$KEYSTORE"
-          elif [ -f "debug.keystore" ]; then
-            cp "debug.keystore" "$KEYSTORE"
+          elif [ -f "${{ steps.locate.outputs.project_root }}/keystore/debug.keystore" ]; then
+            cp "${{ steps.locate.outputs.project_root }}/keystore/debug.keystore" "$KEYSTORE"
+          elif [ -f "${{ steps.locate.outputs.project_root }}/debug.keystore" ]; then
+            cp "${{ steps.locate.outputs.project_root }}/debug.keystore" "$KEYSTORE"
           fi
 
           if [ -f "$KEYSTORE" ]; then
@@ -59,7 +78,47 @@ jobs:
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
 
+      - name: Ensure google-services.json fallback
+        shell: bash
+        run: |
+          APP_DIR="${{ steps.locate.outputs.project_root }}/app"
+          mkdir -p "$APP_DIR"
+          if [ ! -f "$APP_DIR/google-services.json" ]; then
+            cat <<'EOF' > "$APP_DIR/google-services.json"
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "placeholder-project",
+              "storage_bucket": "placeholder-project.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.example.fiberai"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyPlaceholderKeyForBuildOnly"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+          fi
+
       - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.project_root }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
@@ -67,11 +126,11 @@ jobs:
           META_AI_API_KEY: ${{ secrets.META_AI_API_KEY }}
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug --warning-mode=none
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
           name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.locate.outputs.project_root }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
