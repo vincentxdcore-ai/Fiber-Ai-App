@@ -91,19 +91,19 @@ object FiberModelCatalog {
             requiredApiProvider = DetectedApiProvider.ANTHROPIC
         ),
         FiberModelOption(
-            id = "gemini-2.5-flash",
-            displayName = "Gemini 2.5 Flash (API)",
-            shortName = "Gemini 2.5",
+            id = "gemini-3.5-flash-lite",
+            displayName = "Gemini 3.5 Flash-Lite (API)",
+            shortName = "Gemini 3.5 Lite",
             provider = AiProvider.GEMINI_API,
-            description = "Google Gemini API model using your own AIza key from the blank box.",
+            description = "Fast, low-cost Google Gemini API model using your own AIza key from the blank box.",
             requiredApiProvider = DetectedApiProvider.GEMINI_API
         ),
         FiberModelOption(
-            id = "gemini-2.5-pro",
-            displayName = "Gemini 2.5 Pro (API)",
-            shortName = "Gemini Pro",
+            id = "gemini-3.6-flash",
+            displayName = "Gemini 3.6 Flash (API)",
+            shortName = "Gemini Flash",
             provider = AiProvider.GEMINI_API,
-            description = "High-capability Google Gemini API model with your own key.",
+            description = "Balanced Google Gemini API model for reasoning, coding, and multimodal prompts.",
             requiredApiProvider = DetectedApiProvider.GEMINI_API
         ),
         FiberModelOption(
