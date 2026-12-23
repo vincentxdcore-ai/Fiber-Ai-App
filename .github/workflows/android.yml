@@ -44,6 +44,17 @@ jobs:
           echo "project_root=$ROOT" >> "$GITHUB_OUTPUT"
           echo "Using project root: $ROOT"
 
+      - name: Verify google-services.json
+        shell: bash
+        run: |
+          GS_PATH="${{ steps.locate.outputs.project_root }}/app/google-services.json"
+          if [ -f "$GS_PATH" ]; then
+            echo "Found google-services.json at $GS_PATH"
+          else
+            echo "::error::google-services.json not found at $GS_PATH"
+            exit 1
+          fi
+
       - name: Restore Debug Keystore
         shell: bash
         run: |
@@ -78,45 +89,6 @@ jobs:
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
 
-      - name: Ensure google-services.json fallback
-        shell: bash
-        run: |
-          APP_DIR="${{ steps.locate.outputs.project_root }}/app"
-          mkdir -p "$APP_DIR"
-          if [ ! -f "$APP_DIR/google-services.json" ]; then
-            cat <<'EOF' > "$APP_DIR/google-services.json"
-          {
-            "project_info": {
-              "project_number": "000000000000",
-              "project_id": "placeholder-project",
-              "storage_bucket": "placeholder-project.appspot.com"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
-                  "android_client_info": {
-                    "package_name": "com.example.fiberai"
-                  }
-                },
-                "oauth_client": [],
-                "api_key": [
-                  {
-                    "current_key": "AIzaSyPlaceholderKeyForBuildOnly"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": []
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
-          fi
-
       - name: Build Debug APK
         working-directory: ${{ steps.locate.outputs.project_root }}
         env:
@@ -132,5 +104,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: app-debug
-          path: ${{ steps.locate.outputs.project_root }}/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.locate.outputs.project_root }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
