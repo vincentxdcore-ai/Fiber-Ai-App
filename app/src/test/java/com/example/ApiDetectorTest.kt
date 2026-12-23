@@ -4,6 +4,7 @@ import com.example.data.ai.ApiDetector
 import com.example.data.ai.DetectedApiProvider
 import com.example.data.ai.FiberModelCatalog
 import com.example.data.ai.openAiKeyConfigured
+import com.example.data.preferences.FiberSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -20,7 +21,7 @@ class ApiDetectorTest {
     }
 
     @Test
-    fun detectProvider_identifiesSupportedKeyPrefixes() {
+    fun detectProvider_identifiesAllSupportedKeyPrefixes() {
         assertEquals(
             DetectedApiProvider.OPENAI,
             ApiDetector.detectProvider("sk-proj-testkey1234567890").provider
@@ -45,6 +46,43 @@ class ApiDetectorTest {
             DetectedApiProvider.GEMINI_API,
             ApiDetector.detectProvider("AIzaSyTestKeyValue1234567890123").provider
         )
+        assertEquals(
+            DetectedApiProvider.META_AI,
+            ApiDetector.detectProvider("LLM|1234567890|abcdef12345").provider
+        )
+        assertEquals(
+            DetectedApiProvider.PERPLEXITY,
+            ApiDetector.detectProvider("pplx-testkey1234567890").provider
+        )
+        assertEquals(
+            DetectedApiProvider.TOGETHER,
+            ApiDetector.detectProvider("tgp_v1_testkey1234567890").provider
+        )
+        assertEquals(
+            DetectedApiProvider.FIREWORKS,
+            ApiDetector.detectProvider("fw_testkey1234567890").provider
+        )
+        assertEquals(
+            DetectedApiProvider.HUGGINGFACE,
+            ApiDetector.detectProvider("hf_testkey1234567890").provider
+        )
+    }
+
+    @Test
+    fun detectProvider_honorsPreferredProviderForSharedOrUnprefixedKeys() {
+        val deepSeek = ApiDetector.detectProvider(
+            rawInput = "sk-deepseek-key1234567890",
+            preferredProvider = DetectedApiProvider.DEEPSEEK
+        )
+        assertEquals(DetectedApiProvider.DEEPSEEK, deepSeek.provider)
+        assertEquals("https://api.deepseek.com/v1", deepSeek.resolvedEndpoint)
+
+        val mistral = ApiDetector.detectProvider(
+            rawInput = "mistral-opaque-token-123456",
+            preferredProvider = DetectedApiProvider.MISTRAL
+        )
+        assertEquals(DetectedApiProvider.MISTRAL, mistral.provider)
+        assertEquals("https://api.mistral.ai/v1", mistral.resolvedEndpoint)
     }
 
     @Test
@@ -62,5 +100,28 @@ class ApiDetectorTest {
         assertFalse(customModel.isAvailable(""))
         assertFalse(openAiKeyConfigured(""))
         assertTrue(customModel.isAvailable("gsk_validtestkey12345"))
+    }
+
+    @Test
+    fun multiProviderVault_isolatesProviderModelAvailability() {
+        val claudeModel = FiberModelCatalog.findById("claude-3-5-sonnet-latest")
+        val grokModel = FiberModelCatalog.findById("grok-2-latest")
+        val metaModel = FiberModelCatalog.findById("Llama-3.3-70B-Instruct")
+        val perplexityModel = FiberModelCatalog.findById("sonar-pro")
+
+        val settings = FiberSettings(
+            providerApiKeys = mapOf(
+                DetectedApiProvider.ANTHROPIC.name to "sk-ant-api03-testkey123456",
+                DetectedApiProvider.META_AI.name to "LLM|123456|abcdef"
+            )
+        )
+
+        assertTrue(claudeModel.isAvailable(settings))
+        assertTrue(metaModel.isAvailable(settings))
+        assertFalse(grokModel.isAvailable(settings))
+        assertFalse(perplexityModel.isAvailable(settings))
+        assertEquals(claudeModel.id, FiberModelCatalog.preferredModelFor(DetectedApiProvider.ANTHROPIC).id)
+        assertEquals(metaModel.id, FiberModelCatalog.preferredModelFor(DetectedApiProvider.META_AI).id)
+        assertEquals(perplexityModel.id, FiberModelCatalog.preferredModelFor(DetectedApiProvider.PERPLEXITY).id)
     }
 }

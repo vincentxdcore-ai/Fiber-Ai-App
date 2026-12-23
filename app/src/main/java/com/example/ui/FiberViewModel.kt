@@ -261,8 +261,9 @@ class FiberViewModel(
         viewModelScope.launch {
             preferences.updateSelectedModel(modelId)
             val option = FiberModelCatalog.findById(modelId)
-            val notice = if (!option.isAvailable(settings.value.openAiApiKey)) {
-                "${option.displayName} selected. Enter your OpenAI API key in Voice and Engines to connect."
+            val notice = if (!option.isAvailable(settings.value)) {
+                val needed = option.requiredApiProvider?.shortBadge ?: "API"
+                "${option.displayName} selected. Enter a $needed key in Voice and Engines to connect."
             } else {
                 "Switched to ${option.displayName}."
             }
@@ -275,11 +276,16 @@ class FiberViewModel(
             rawKey = rawKey,
             customEndpoint = "",
             customModelName = "",
+            preferredProvider = null,
             activateCustomModel = false
         )
     }
 
-    fun checkApiOnline(rawInput: String, customEndpoint: String) {
+    fun checkApiOnline(
+        rawInput: String,
+        customEndpoint: String,
+        preferredProvider: DetectedApiProvider? = null
+    ) {
         val cleanKey = ApiDetector.extractCleanKey(rawInput)
         if (cleanKey.isEmpty()) {
             _uiState.update {
@@ -292,12 +298,12 @@ class FiberViewModel(
             }
             return
         }
-        val detected = ApiDetector.detectProvider(cleanKey, customEndpoint)
+        val detected = ApiDetector.detectProvider(cleanKey, customEndpoint, preferredProvider)
         _uiState.update {
             it.copy(apiCheckState = ApiCheckState.Checking(detected.provider.displayName))
         }
         viewModelScope.launch {
-            val result = ApiHealthChecker.checkOnline(cleanKey, customEndpoint)
+            val result = ApiHealthChecker.checkOnline(cleanKey, customEndpoint, preferredProvider)
             _uiState.update { it.copy(apiCheckState = result) }
         }
     }
@@ -312,6 +318,7 @@ class FiberViewModel(
         rawKey: String,
         customEndpoint: String,
         customModelName: String,
+        preferredProvider: DetectedApiProvider? = null,
         activateCustomModel: Boolean = true
     ) {
         val cleanKey = ApiDetector.extractCleanKey(rawKey)
@@ -328,22 +335,32 @@ class FiberViewModel(
             }
             return
         }
-        val detection = ApiDetector.detectProvider(cleanKey, rawEndpoint)
+        val detection = ApiDetector.detectProvider(cleanKey, rawEndpoint, preferredProvider)
         if (detection.provider == DetectedApiProvider.UNKNOWN) {
             _uiState.update {
-                it.copy(errorMessage = "Could not auto-detect provider. Add an https:// base URL or check your key.")
+                it.copy(errorMessage = "Could not auto-detect provider. Tap a provider chip or enter an https:// URL.")
             }
             return
         }
-        val resolvedModel = customModelName.trim().ifBlank { detection.provider.defaultModelId }
+        val trimmedModel = customModelName.trim()
+        val resolvedModel = trimmedModel.ifBlank { detection.provider.defaultModelId }
         viewModelScope.launch {
-            preferences.updateCustomApiConfig(
+            preferences.saveProviderApiConfig(
+                provider = detection.provider,
                 apiKey = cleanKey,
                 customEndpoint = rawEndpoint,
                 customModelName = resolvedModel
             )
             if (activateCustomModel) {
-                preferences.updateSelectedModel("custom-api")
+                val useUniversalCustom = rawEndpoint.isNotBlank() ||
+                    (trimmedModel.isNotBlank() && trimmedModel != detection.provider.defaultModelId) ||
+                    FiberModelCatalog.all.none { it.requiredApiProvider == detection.provider }
+                val targetModelId = if (useUniversalCustom) {
+                    "custom-api"
+                } else {
+                    FiberModelCatalog.preferredModelFor(detection.provider).id
+                }
+                preferences.updateSelectedModel(targetModelId)
             }
             _uiState.update {
                 it.copy(
@@ -354,13 +371,26 @@ class FiberViewModel(
         }
     }
 
-    fun clearOpenAiApiKey() {
+    fun removeProviderApiKey(provider: DetectedApiProvider) {
         viewModelScope.launch {
-            preferences.updateCustomApiConfig("", "", "")
+            preferences.saveProviderApiConfig(provider, "", "", "")
             _uiState.update {
                 it.copy(
                     apiCheckState = ApiCheckState.Idle,
-                    statusNotice = "Saved API key cleared from device.",
+                    statusNotice = "${provider.displayName} key removed from device.",
+                    errorMessage = null
+                )
+            }
+        }
+    }
+
+    fun clearOpenAiApiKey() {
+        viewModelScope.launch {
+            preferences.clearAllApiKeys()
+            _uiState.update {
+                it.copy(
+                    apiCheckState = ApiCheckState.Idle,
+                    statusNotice = "All saved API keys cleared from device.",
                     errorMessage = null
                 )
             }
@@ -495,6 +525,7 @@ class FiberViewModel(
             val accumulated = StringBuilder()
             try {
                 val bitmap = repository.loadScaledBitmap(imageUri)
+                val (resolvedKey, resolvedOverride, resolvedEndpoint, resolvedModelName) = resolveEngineCredentials(pref, model)
                 aiEngine.streamReply(
                     modelOption = model,
                     userName = pref.userName,
@@ -503,9 +534,10 @@ class FiberViewModel(
                     imageBitmap = bitmap,
                     voiceMode = fromVoice,
                     strictNoEmoji = pref.strictNoEmoji,
-                    openAiApiKey = pref.openAiApiKey,
-                    customApiEndpoint = pref.customApiEndpoint,
-                    customModelName = pref.customModelName
+                    openAiApiKey = resolvedKey,
+                    customApiEndpoint = resolvedEndpoint,
+                    customModelName = resolvedModelName,
+                    customProviderOverride = resolvedOverride
                 ).collect { delta ->
                     accumulated.append(delta)
                     val display = EmojiSanitizer.sanitize(accumulated.toString(), pref.strictNoEmoji)
@@ -656,13 +688,16 @@ class FiberViewModel(
 
         viewModelScope.launch {
             try {
+                val pref = settings.value
                 val model = currentModel()
+                val (resolvedKey, resolvedOverride, resolvedEndpoint, resolvedModelName) = resolveEngineCredentials(pref, model)
                 val rawResult = aiEngine.analyzeText(
                     inputText = text,
                     modelOption = model,
-                    openAiApiKey = settings.value.openAiApiKey,
-                    customApiEndpoint = settings.value.customApiEndpoint,
-                    customModelName = settings.value.customModelName
+                    openAiApiKey = resolvedKey,
+                    customApiEndpoint = resolvedEndpoint,
+                    customModelName = resolvedModelName,
+                    customProviderOverride = resolvedOverride
                 )
                 val cleanResult = if (settings.value.strictNoEmoji) {
                     rawResult.copy(
@@ -698,5 +733,47 @@ class FiberViewModel(
     override fun onCleared() {
         super.onCleared()
         voiceManager.release()
+    }
+
+    private data class EngineCredentials(
+        val apiKey: String,
+        val providerOverride: DetectedApiProvider?,
+        val customEndpoint: String,
+        val customModelName: String
+    )
+
+    private fun resolveEngineCredentials(
+        pref: FiberSettings,
+        model: FiberModelOption
+    ): EngineCredentials {
+        val required = model.requiredApiProvider
+        if (required != null) {
+            val key = pref.keyForProvider(required)
+            val matchesActive = pref.activeCustomProvider() == required
+            return EngineCredentials(
+                apiKey = key,
+                providerOverride = required,
+                customEndpoint = if (matchesActive) pref.customApiEndpoint else "",
+                customModelName = ""
+            )
+        }
+        if (pref.openAiApiKey.isNotBlank()) {
+            return EngineCredentials(
+                apiKey = pref.openAiApiKey,
+                providerOverride = pref.activeCustomProvider(),
+                customEndpoint = pref.customApiEndpoint,
+                customModelName = pref.customModelName
+            )
+        }
+        val fallbackEntry = pref.providerApiKeys.entries.firstOrNull()
+        val fallbackProvider = fallbackEntry?.key?.let { keyName ->
+            runCatching { DetectedApiProvider.valueOf(keyName) }.getOrNull()
+        }
+        return EngineCredentials(
+            apiKey = fallbackEntry?.value.orEmpty(),
+            providerOverride = fallbackProvider,
+            customEndpoint = pref.customApiEndpoint,
+            customModelName = pref.customModelName
+        )
     }
 }

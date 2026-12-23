@@ -9,14 +9,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.EditNote
@@ -46,6 +49,7 @@ import com.example.data.ai.FiberModelCatalog
 import com.example.data.ai.FiberModelOption
 import com.example.data.ai.NlpQuickAction
 import com.example.data.local.ConversationEntity
+import com.example.data.preferences.FiberSettings
 import com.example.ui.theme.FiberTerracotta
 import com.example.ui.theme.FiberThemeTokens
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -237,7 +241,7 @@ fun FiberDrawerContent(
 @Composable
 fun ComposerActionsSheet(
     currentModelId: String,
-    customOpenAiKey: String = "",
+    settings: FiberSettings = FiberSettings(),
     onDismiss: () -> Unit,
     onPickPhoto: () -> Unit,
     onOpenVoice: () -> Unit,
@@ -330,7 +334,13 @@ fun ComposerActionsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 FiberModelCatalog.all.forEach { option ->
                     val selected = option.id == currentModelId
                     Surface(
@@ -354,11 +364,12 @@ fun ComposerActionsSheet(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                val available = option.isAvailable(customOpenAiKey)
+                                val available = option.isAvailable(settings)
+                                val neededLabel = option.requiredApiProvider?.shortBadge ?: "API"
                                 val subLabel = when {
                                     available -> option.provider.displayName
-                                    option.provider == AiProvider.CUSTOM_API -> "Requires API key in blank box"
-                                    else -> "Enter API key in Voice & Engines"
+                                    option.provider == AiProvider.CUSTOM_API -> "Enter any API key in blank box"
+                                    else -> "Needs $neededLabel key in Voice & Engines"
                                 }
                                 Text(
                                     text = subLabel,

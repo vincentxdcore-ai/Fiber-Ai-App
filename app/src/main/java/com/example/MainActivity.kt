@@ -396,14 +396,16 @@ private fun FiberMainScaffold(
                                 onSelectModel = viewModel::selectModel,
                                 onCheckApiOnline = viewModel::checkApiOnline,
                                 onResetApiCheck = viewModel::resetApiCheckState,
-                                onSaveCustomApiConfig = { rawKey, endpoint, model ->
+                                onSaveCustomApiConfig = { rawKey, endpoint, model, providerOverride ->
                                     viewModel.saveCustomApiConfig(
                                         rawKey = rawKey,
                                         customEndpoint = endpoint,
                                         customModelName = model,
+                                        preferredProvider = providerOverride,
                                         activateCustomModel = true
                                     )
                                 },
+                                onRemoveProviderApiKey = viewModel::removeProviderApiKey,
                                 onClearCustomApiKey = viewModel::clearOpenAiApiKey,
                                 onSaveProfile = viewModel::saveProfileChanges,
                                 onSignOut = onSignOut,
@@ -430,7 +432,7 @@ private fun FiberMainScaffold(
         if (showActionsSheet) {
             ComposerActionsSheet(
                 currentModelId = settings.selectedModelId,
-                customOpenAiKey = settings.openAiApiKey,
+                settings = settings,
                 onDismiss = { showActionsSheet = false },
                 onPickPhoto = {
                     photoPickerLauncher.launch(

@@ -8,8 +8,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.DeviceSecretCipher
+import com.example.data.ai.ApiDetector
+import com.example.data.ai.DetectedApiProvider
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 private val Context.fiberDataStore by preferencesDataStore(name = "fiber_settings")
 
@@ -34,8 +37,32 @@ data class FiberSettings(
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val openAiApiKey: String = "",
     val customApiEndpoint: String = "",
-    val customModelName: String = ""
-)
+    val customModelName: String = "",
+    val customProviderName: String = "",
+    val providerApiKeys: Map<String, String> = emptyMap()
+) {
+    fun keyForProvider(provider: DetectedApiProvider): String {
+        val direct = providerApiKeys[provider.name].orEmpty()
+        if (direct.isNotBlank()) return direct
+        if (openAiApiKey.isNotBlank()) {
+            val savedOverride = customProviderName.takeIf { it.isNotBlank() }?.let {
+                runCatching { DetectedApiProvider.valueOf(it) }.getOrNull()
+            }
+            val detected = ApiDetector.detectProvider(openAiApiKey, customApiEndpoint, savedOverride)
+            if (detected.provider == provider) return openAiApiKey
+        }
+        return ""
+    }
+
+    fun activeCustomProvider(): DetectedApiProvider? {
+        if (openAiApiKey.isBlank()) return null
+        val savedOverride = customProviderName.takeIf { it.isNotBlank() }?.let {
+            runCatching { DetectedApiProvider.valueOf(it) }.getOrNull()
+        }
+        val detected = ApiDetector.detectProvider(openAiApiKey, customApiEndpoint, savedOverride)
+        return detected.provider.takeIf { it != DetectedApiProvider.UNKNOWN }
+    }
+}
 
 class FiberPreferencesRepository(private val context: Context) {
     private object Keys {
@@ -52,8 +79,10 @@ class FiberPreferencesRepository(private val context: Context) {
         val STRICT_NO_EMOJI = booleanPreferencesKey("strict_no_emoji")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val OPENAI_API_KEY_ENC = stringPreferencesKey("openai_api_key_enc")
+        val PROVIDER_KEYS_ENC = stringPreferencesKey("provider_keys_enc")
         val CUSTOM_API_ENDPOINT = stringPreferencesKey("custom_api_endpoint")
         val CUSTOM_MODEL_NAME = stringPreferencesKey("custom_model_name")
+        val CUSTOM_PROVIDER_NAME = stringPreferencesKey("custom_provider_name")
     }
 
     val settings: Flow<FiberSettings> = context.fiberDataStore.data.map { prefs ->
@@ -61,6 +90,10 @@ class FiberPreferencesRepository(private val context: Context) {
         val themeMode = runCatching { ThemeMode.valueOf(rawTheme) }.getOrDefault(ThemeMode.LIGHT)
         val decodedApiKey = prefs[Keys.OPENAI_API_KEY_ENC]
             ?.let(DeviceSecretCipher::decrypt)
+            .orEmpty()
+        val decodedProviderKeys = prefs[Keys.PROVIDER_KEYS_ENC]
+            ?.let(DeviceSecretCipher::decrypt)
+            ?.let(::decodeProviderMap)
             .orEmpty()
         FiberSettings(
             unlockedUid = prefs[Keys.UNLOCKED_UID] ?: "",
@@ -77,7 +110,9 @@ class FiberPreferencesRepository(private val context: Context) {
             themeMode = themeMode,
             openAiApiKey = decodedApiKey,
             customApiEndpoint = prefs[Keys.CUSTOM_API_ENDPOINT] ?: "",
-            customModelName = prefs[Keys.CUSTOM_MODEL_NAME] ?: ""
+            customModelName = prefs[Keys.CUSTOM_MODEL_NAME] ?: "",
+            customProviderName = prefs[Keys.CUSTOM_PROVIDER_NAME] ?: "",
+            providerApiKeys = decodedProviderKeys
         )
     }
 
@@ -98,8 +133,10 @@ class FiberPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.USER_EMAIL)
             prefs.remove(Keys.USER_AGE)
             prefs.remove(Keys.OPENAI_API_KEY_ENC)
+            prefs.remove(Keys.PROVIDER_KEYS_ENC)
             prefs.remove(Keys.CUSTOM_API_ENDPOINT)
             prefs.remove(Keys.CUSTOM_MODEL_NAME)
+            prefs.remove(Keys.CUSTOM_PROVIDER_NAME)
             prefs[Keys.ONBOARDING_DONE] = false
         }
     }
@@ -140,11 +177,8 @@ class FiberPreferencesRepository(private val context: Context) {
         context.fiberDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
-    suspend fun updateOpenAiApiKey(apiKey: String) {
-        updateCustomApiConfig(apiKey = apiKey, customEndpoint = "", customModelName = "")
-    }
-
-    suspend fun updateCustomApiConfig(
+    suspend fun saveProviderApiConfig(
+        provider: DetectedApiProvider,
         apiKey: String,
         customEndpoint: String,
         customModelName: String
@@ -153,15 +187,27 @@ class FiberPreferencesRepository(private val context: Context) {
         val cleanEndpoint = customEndpoint.trim().trimEnd('/')
         val cleanModel = customModelName.trim()
         context.fiberDataStore.edit { prefs ->
+            val currentMap = prefs[Keys.PROVIDER_KEYS_ENC]
+                ?.let(DeviceSecretCipher::decrypt)
+                ?.let(::decodeProviderMap)
+                ?.toMutableMap()
+                ?: mutableMapOf()
+
             if (clean.isEmpty()) {
-                prefs.remove(Keys.OPENAI_API_KEY_ENC)
-                prefs.remove(Keys.CUSTOM_API_ENDPOINT)
-                prefs.remove(Keys.CUSTOM_MODEL_NAME)
-            } else {
-                val encrypted = DeviceSecretCipher.encrypt(clean)
-                if (encrypted.isNotEmpty()) {
-                    prefs[Keys.OPENAI_API_KEY_ENC] = encrypted
+                currentMap.remove(provider.name)
+                if (prefs[Keys.CUSTOM_PROVIDER_NAME] == provider.name) {
+                    prefs.remove(Keys.OPENAI_API_KEY_ENC)
+                    prefs.remove(Keys.CUSTOM_API_ENDPOINT)
+                    prefs.remove(Keys.CUSTOM_MODEL_NAME)
+                    prefs.remove(Keys.CUSTOM_PROVIDER_NAME)
                 }
+            } else {
+                currentMap[provider.name] = clean
+                val encryptedSingle = DeviceSecretCipher.encrypt(clean)
+                if (encryptedSingle.isNotEmpty()) {
+                    prefs[Keys.OPENAI_API_KEY_ENC] = encryptedSingle
+                }
+                prefs[Keys.CUSTOM_PROVIDER_NAME] = provider.name
                 if (cleanEndpoint.isEmpty()) {
                     prefs.remove(Keys.CUSTOM_API_ENDPOINT)
                 } else {
@@ -173,6 +219,46 @@ class FiberPreferencesRepository(private val context: Context) {
                     prefs[Keys.CUSTOM_MODEL_NAME] = cleanModel
                 }
             }
+
+            if (currentMap.isEmpty()) {
+                prefs.remove(Keys.PROVIDER_KEYS_ENC)
+            } else {
+                val encryptedMap = DeviceSecretCipher.encrypt(encodeProviderMap(currentMap))
+                if (encryptedMap.isNotEmpty()) {
+                    prefs[Keys.PROVIDER_KEYS_ENC] = encryptedMap
+                }
+            }
         }
+    }
+
+    suspend fun clearAllApiKeys() {
+        context.fiberDataStore.edit { prefs ->
+            prefs.remove(Keys.OPENAI_API_KEY_ENC)
+            prefs.remove(Keys.PROVIDER_KEYS_ENC)
+            prefs.remove(Keys.CUSTOM_API_ENDPOINT)
+            prefs.remove(Keys.CUSTOM_MODEL_NAME)
+            prefs.remove(Keys.CUSTOM_PROVIDER_NAME)
+        }
+    }
+
+    private fun encodeProviderMap(map: Map<String, String>): String {
+        val json = JSONObject()
+        map.forEach { (k, v) -> json.put(k, v) }
+        return json.toString()
+    }
+
+    private fun decodeProviderMap(raw: String): Map<String, String> {
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val json = JSONObject(raw)
+            val result = mutableMapOf<String, String>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = json.optString(k, "")
+                if (v.isNotBlank()) result[k] = v
+            }
+            result
+        }.getOrDefault(emptyMap())
     }
 }

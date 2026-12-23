@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -75,9 +77,10 @@ fun ModelsAndVoiceScreen(
     apiCheckState: ApiCheckState,
     onBackToChat: () -> Unit,
     onSelectModel: (String) -> Unit,
-    onCheckApiOnline: (String, String) -> Unit,
+    onCheckApiOnline: (String, String, DetectedApiProvider?) -> Unit,
     onResetApiCheck: () -> Unit,
-    onSaveCustomApiConfig: (String, String, String) -> Unit,
+    onSaveCustomApiConfig: (String, String, String, DetectedApiProvider?) -> Unit,
+    onRemoveProviderApiKey: (DetectedApiProvider) -> Unit,
     onClearCustomApiKey: () -> Unit,
     onSaveProfile: (String, Int) -> Unit,
     onSignOut: () -> Unit,
@@ -96,6 +99,7 @@ fun ModelsAndVoiceScreen(
 
     // Blank box by default — never pre-filled with any existing or bundled key.
     var apiKeyDraft by remember { mutableStateOf("") }
+    var selectedProviderOverride by remember { mutableStateOf<DetectedApiProvider?>(null) }
     var endpointDraft by remember(settings.customApiEndpoint) { mutableStateOf(settings.customApiEndpoint) }
     var modelDraft by remember(settings.customModelName) { mutableStateOf(settings.customModelName) }
     var showApiKey by remember { mutableStateOf(false) }
@@ -104,14 +108,18 @@ fun ModelsAndVoiceScreen(
     var nameDraft by remember(settings.userName) { mutableStateOf(settings.userName) }
     var ageDraft by remember(settings.userAge) { mutableStateOf(settings.userAge?.toString().orEmpty()) }
 
-    val draftDetection = remember(apiKeyDraft, endpointDraft) {
-        ApiDetector.detectProvider(apiKeyDraft, endpointDraft)
+    val draftDetection = remember(apiKeyDraft, endpointDraft, selectedProviderOverride) {
+        ApiDetector.detectProvider(apiKeyDraft, endpointDraft, selectedProviderOverride)
     }
-    val savedDetection = remember(settings.openAiApiKey, settings.customApiEndpoint) {
-        if (settings.openAiApiKey.isNotBlank()) {
-            ApiDetector.detectProvider(settings.openAiApiKey, settings.customApiEndpoint)
-        } else {
-            null
+    val savedProviders = remember(
+        settings.providerApiKeys,
+        settings.openAiApiKey,
+        settings.customApiEndpoint,
+        settings.customProviderName
+    ) {
+        DetectedApiProvider.selectableProviders.mapNotNull { provider ->
+            val storedKey = settings.keyForProvider(provider)
+            if (storedKey.isNotBlank()) provider to storedKey else null
         }
     }
 
@@ -147,7 +155,7 @@ fun ModelsAndVoiceScreen(
 
             // Protected Blank API Box, Reader, Auto-Detector & Live Online Checker
             item {
-                val hasProtectedKey = savedDetection != null
+                val hasProtectedKey = savedProviders.isNotEmpty()
                 val cardHighlightSuccess = apiCheckState is ApiCheckState.OnlineValid || hasProtectedKey
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -179,8 +187,8 @@ fun ModelsAndVoiceScreen(
                                 is ApiCheckState.OnlineRateLimited -> "Rate-limited"
                                 is ApiCheckState.OfflineOrError -> "Offline"
                                 ApiCheckState.Idle -> when {
-                                    hasProtectedKey -> "Protected"
-                                    draftDetection.provider != DetectedApiProvider.UNKNOWN -> draftDetection.provider.displayName
+                                    hasProtectedKey -> "${savedProviders.size} protected"
+                                    draftDetection.provider != DetectedApiProvider.UNKNOWN -> draftDetection.provider.shortBadge
                                     else -> "Blank box"
                                 }
                             }
@@ -201,47 +209,150 @@ fun ModelsAndVoiceScreen(
                         }
 
                         Text(
-                            text = "Paste an API key below to auto-detect the provider and test if it is online. Keys stay encrypted on your device and are never pre-filled.",
+                            text = "Paste an API key below (Claude, Gemini, ChatGPT, Grok, Meta AI, DeepSeek, Groq, Mistral, Perplexity, etc.) to auto-detect and test online. Keys stay encrypted on this device.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        if (savedDetection != null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colors.sheet,
-                                border = BorderStroke(1.dp, colors.sage.copy(alpha = 0.35f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            item {
+                                val autoSelected = selectedProviderOverride == null
+                                Surface(
+                                    onClick = {
+                                        selectedProviderOverride = null
+                                        onResetApiCheck()
+                                    },
+                                    shape = CircleShape,
+                                    color = if (autoSelected) colors.obsidian else colors.sheet,
+                                    border = BorderStroke(1.dp, if (autoSelected) colors.obsidian else colors.border),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .height(48.dp)
+                                        .testTag("provider_chip_AUTO")
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
                                         Text(
-                                            text = "Saved: ${savedDetection.provider.displayName} (${savedDetection.maskedKey})",
+                                            text = "Auto-detect",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (autoSelected) colors.onObsidian else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                            items(DetectedApiProvider.selectableProviders, key = { it.name }) { provider ->
+                                val isPicked = selectedProviderOverride == provider
+                                val hasKeySaved = savedProviders.any { it.first == provider }
+                                Surface(
+                                    onClick = {
+                                        selectedProviderOverride = if (isPicked) null else provider
+                                        onResetApiCheck()
+                                    },
+                                    shape = CircleShape,
+                                    color = when {
+                                        isPicked -> colors.terracottaSoft
+                                        hasKeySaved -> colors.sageSoft
+                                        else -> colors.sheet
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        when {
+                                            isPicked -> FiberTerracotta
+                                            hasKeySaved -> colors.sage.copy(alpha = 0.5f)
+                                            else -> colors.border
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("provider_chip_${provider.name}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            text = if (hasKeySaved) "${provider.shortBadge} *" else provider.shortBadge,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
-                                        val activeModel = settings.customModelName
-                                            .ifBlank { savedDetection.provider.defaultModelId }
-                                        Text(
-                                            text = "Model: $activeModel",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
+                                }
+                            }
+                        }
+
+                        if (savedProviders.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                savedProviders.forEach { (provider, storedKey) ->
+                                    val isCurrentCustom = settings.activeCustomProvider() == provider
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = colors.sheet,
+                                        border = BorderStroke(1.dp, colors.sage.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${provider.displayName} (${ApiDetector.maskKey(storedKey)})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                val subText = if (isCurrentCustom && settings.customModelName.isNotBlank()) {
+                                                    "Model: ${settings.customModelName}"
+                                                } else {
+                                                    "Default: ${provider.defaultModelId}"
+                                                }
+                                                Text(
+                                                    text = subText,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    val checkEndpoint = if (isCurrentCustom) settings.customApiEndpoint else ""
+                                                    onCheckApiOnline(storedKey, checkEndpoint, provider)
+                                                },
+                                                modifier = Modifier.height(48.dp)
+                                            ) {
+                                                Text("Check", color = colors.sage)
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    apiKeyDraft = ""
+                                                    onRemoveProviderApiKey(provider)
+                                                },
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("clear_provider_${provider.name}")
+                                            ) {
+                                                Text("Remove", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (savedProviders.size > 1) {
                                     TextButton(
                                         onClick = {
                                             apiKeyDraft = ""
                                             onClearCustomApiKey()
                                         },
-                                        modifier = Modifier.testTag("clear_openai_api_key_button")
+                                        modifier = Modifier
+                                            .align(Alignment.End)
+                                            .height(48.dp)
+                                            .testTag("clear_openai_api_key_button")
                                     ) {
-                                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                                        Text("Clear all saved keys", color = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -255,7 +366,13 @@ fun ModelsAndVoiceScreen(
                             },
                             singleLine = true,
                             label = { Text("API key box (blank)") },
-                            placeholder = { Text("Paste key, Bearer token, or .env line") },
+                            placeholder = {
+                                val hint = selectedProviderOverride?.keyPrefixHint?.takeIf { it.isNotBlank() }
+                                Text(
+                                    if (hint != null) "Paste $hint"
+                                    else "Paste Claude, Gemini, ChatGPT, Grok, Meta AI, or any key"
+                                )
+                            },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Outlined.Key,
@@ -459,7 +576,17 @@ fun ModelsAndVoiceScreen(
                             )
                         }
 
-                        val keyForCheck = if (apiKeyDraft.isNotBlank()) apiKeyDraft else settings.openAiApiKey
+                        val fallbackSaved = savedProviders.firstOrNull()
+                        val keyForCheck = when {
+                            apiKeyDraft.isNotBlank() -> apiKeyDraft
+                            settings.openAiApiKey.isNotBlank() -> settings.openAiApiKey
+                            else -> fallbackSaved?.second.orEmpty()
+                        }
+                        val providerForCheck = when {
+                            apiKeyDraft.isNotBlank() -> selectedProviderOverride
+                            settings.openAiApiKey.isNotBlank() -> selectedProviderOverride ?: settings.activeCustomProvider()
+                            else -> fallbackSaved?.first
+                        }
                         val isChecking = apiCheckState is ApiCheckState.Checking
                         val canCheck = !isChecking && ApiDetector.extractCleanKey(keyForCheck).isNotEmpty()
                         val canSave = ApiDetector.extractCleanKey(apiKeyDraft).isNotEmpty() &&
@@ -471,7 +598,7 @@ fun ModelsAndVoiceScreen(
                         ) {
                             Surface(
                                 onClick = {
-                                    if (canCheck) onCheckApiOnline(keyForCheck, endpointDraft)
+                                    if (canCheck) onCheckApiOnline(keyForCheck, endpointDraft, providerForCheck)
                                 },
                                 enabled = canCheck,
                                 shape = CircleShape,
@@ -505,7 +632,7 @@ fun ModelsAndVoiceScreen(
                             Surface(
                                 onClick = {
                                     if (canSave) {
-                                        onSaveCustomApiConfig(apiKeyDraft, endpointDraft, modelDraft)
+                                        onSaveCustomApiConfig(apiKeyDraft, endpointDraft, modelDraft, selectedProviderOverride)
                                         apiKeyDraft = ""
                                     }
                                 },
@@ -568,15 +695,19 @@ fun ModelsAndVoiceScreen(
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
-                                        val badgeText = when (option.provider) {
-                                            AiProvider.GEMINI_BUILTIN -> "Built-in"
-                                            AiProvider.CUSTOM_API -> if (savedDetection != null) savedDetection.provider.displayName else "Needs API"
-                                            AiProvider.OPENAI -> if (option.isAvailable(settings.openAiApiKey)) "OpenAI" else "Needs API"
+                                        val available = option.isAvailable(settings)
+                                        val badgeText = when {
+                                            option.provider == AiProvider.GEMINI_BUILTIN -> "Built-in"
+                                            option.provider == AiProvider.CUSTOM_API ->
+                                                settings.activeCustomProvider()?.shortBadge
+                                                    ?: if (savedProviders.isNotEmpty()) "Ready" else "Blank box"
+                                            available -> "Ready"
+                                            else -> "Needs ${option.requiredApiProvider?.shortBadge ?: "API"}"
                                         }
-                                        val badgeColor = when (option.provider) {
-                                            AiProvider.GEMINI_BUILTIN -> colors.inkMuted
-                                            AiProvider.CUSTOM_API -> if (savedDetection != null) colors.sage else FiberTerracotta
-                                            AiProvider.OPENAI -> FiberTerracotta
+                                        val badgeColor = when {
+                                            option.provider == AiProvider.GEMINI_BUILTIN -> colors.inkMuted
+                                            available -> colors.sage
+                                            else -> FiberTerracotta
                                         }
                                         Text(
                                             text = badgeText,

@@ -1,9 +1,21 @@
 package com.example.data.ai
 
+import com.example.data.preferences.FiberSettings
+
 enum class AiProvider(val displayName: String) {
     GEMINI_BUILTIN("Fiber Core"),
     CUSTOM_API("Custom API"),
-    OPENAI("OpenAI")
+    OPENAI("ChatGPT"),
+    ANTHROPIC("Claude"),
+    GEMINI_API("Gemini API"),
+    XAI("Grok"),
+    META_AI("Meta AI"),
+    DEEPSEEK("DeepSeek"),
+    GROQ("Groq"),
+    MISTRAL("Mistral"),
+    PERPLEXITY("Perplexity"),
+    COHERE("Cohere"),
+    OPENROUTER("OpenRouter")
 }
 
 data class FiberModelOption(
@@ -12,15 +24,22 @@ data class FiberModelOption(
     val shortName: String,
     val provider: AiProvider,
     val description: String,
-    val supportsVision: Boolean = true
+    val supportsVision: Boolean = true,
+    val requiredApiProvider: DetectedApiProvider? = null
 ) {
     val isAvailable: Boolean
-        get() = isAvailable()
+        get() = isAvailable("")
 
-    fun isAvailable(customApiKey: String = ""): Boolean = when (provider) {
+    fun isAvailable(customApiKey: String): Boolean = when (provider) {
         AiProvider.GEMINI_BUILTIN -> true
-        AiProvider.CUSTOM_API -> ApiDetector.extractCleanKey(customApiKey).isNotEmpty()
-        AiProvider.OPENAI -> openAiKeyConfigured(customApiKey)
+        else -> ApiDetector.extractCleanKey(customApiKey).isNotEmpty()
+    }
+
+    fun isAvailable(settings: FiberSettings): Boolean = when {
+        provider == AiProvider.GEMINI_BUILTIN -> true
+        provider == AiProvider.CUSTOM_API -> settings.openAiApiKey.isNotBlank() || settings.providerApiKeys.isNotEmpty()
+        requiredApiProvider != null -> settings.keyForProvider(requiredApiProvider).isNotBlank()
+        else -> settings.openAiApiKey.isNotBlank()
     }
 }
 
@@ -39,48 +58,158 @@ object FiberModelCatalog {
             displayName = "Fiber Hydrogen",
             shortName = "Hydrogen",
             provider = AiProvider.GEMINI_BUILTIN,
-            description = "Balanced reasoning, real-time streaming, and voice clarity. Ready with no key."
+            description = "Built-in balanced reasoning, real-time streaming, and voice clarity. Ready with no key."
         ),
         FiberModelOption(
             id = "gemini-3.5-flash-lite",
             displayName = "Fiber Flash",
             shortName = "Flash",
             provider = AiProvider.GEMINI_BUILTIN,
-            description = "Ultra-low latency for brisk voice turns and quick drafting."
+            description = "Built-in ultra-low latency for brisk voice turns and quick drafting."
         ),
         FiberModelOption(
             id = "custom-api",
             displayName = "Custom API Model",
             shortName = "Custom API",
             provider = AiProvider.CUSTOM_API,
-            description = "Bring your own API key. Auto-detects OpenAI, Claude, Groq, OpenRouter, xAI, or Gemini and checks online status."
+            description = "Universal BYOK engine. Auto-detects any pasted API key, endpoint, and model ID."
+        ),
+        FiberModelOption(
+            id = "claude-3-5-sonnet-latest",
+            displayName = "Claude 3.5 Sonnet",
+            shortName = "Claude",
+            provider = AiProvider.ANTHROPIC,
+            description = "Anthropic flagship model for nuanced writing, reasoning, and coding.",
+            requiredApiProvider = DetectedApiProvider.ANTHROPIC
+        ),
+        FiberModelOption(
+            id = "claude-3-5-haiku-latest",
+            displayName = "Claude 3.5 Haiku",
+            shortName = "Haiku",
+            provider = AiProvider.ANTHROPIC,
+            description = "Fast, crisp Anthropic model tuned for responsive conversation.",
+            requiredApiProvider = DetectedApiProvider.ANTHROPIC
+        ),
+        FiberModelOption(
+            id = "gemini-2.5-flash",
+            displayName = "Gemini 2.5 Flash (API)",
+            shortName = "Gemini 2.5",
+            provider = AiProvider.GEMINI_API,
+            description = "Google Gemini API model using your own AIza key from the blank box.",
+            requiredApiProvider = DetectedApiProvider.GEMINI_API
+        ),
+        FiberModelOption(
+            id = "gemini-2.5-pro",
+            displayName = "Gemini 2.5 Pro (API)",
+            shortName = "Gemini Pro",
+            provider = AiProvider.GEMINI_API,
+            description = "High-capability Google Gemini API model with your own key.",
+            requiredApiProvider = DetectedApiProvider.GEMINI_API
         ),
         FiberModelOption(
             id = "gpt-4o",
-            displayName = "OpenAI GPT-4o",
+            displayName = "ChatGPT GPT-4o",
             shortName = "GPT-4o",
             provider = AiProvider.OPENAI,
-            description = "Flagship OpenAI multimodal model using your blank-box API key."
+            description = "Flagship OpenAI ChatGPT multimodal model using your blank-box API key.",
+            requiredApiProvider = DetectedApiProvider.OPENAI
         ),
         FiberModelOption(
             id = "gpt-4o-mini",
-            displayName = "OpenAI GPT-4o mini",
+            displayName = "ChatGPT GPT-4o mini",
             shortName = "4o mini",
             provider = AiProvider.OPENAI,
-            description = "Fast, lightweight OpenAI model using your blank-box API key."
+            description = "Fast, lightweight ChatGPT model using your blank-box API key.",
+            requiredApiProvider = DetectedApiProvider.OPENAI
         ),
         FiberModelOption(
             id = "o3-mini",
             displayName = "OpenAI o3-mini",
             shortName = "o3-mini",
             provider = AiProvider.OPENAI,
-            description = "Analytical reasoning model for math, code, and structured logic.",
-            supportsVision = false
+            description = "Analytical OpenAI reasoning model for math, code, and structured logic.",
+            supportsVision = false,
+            requiredApiProvider = DetectedApiProvider.OPENAI
+        ),
+        FiberModelOption(
+            id = "grok-2-latest",
+            displayName = "Grok 2 (xAI)",
+            shortName = "Grok",
+            provider = AiProvider.XAI,
+            description = "xAI Grok model via direct xAI streaming API.",
+            supportsVision = false,
+            requiredApiProvider = DetectedApiProvider.XAI
+        ),
+        FiberModelOption(
+            id = "Llama-3.3-70B-Instruct",
+            displayName = "Meta AI Llama 3.3",
+            shortName = "Meta AI",
+            provider = AiProvider.META_AI,
+            description = "Meta AI Llama developer model via Meta Llama API.",
+            supportsVision = false,
+            requiredApiProvider = DetectedApiProvider.META_AI
+        ),
+        FiberModelOption(
+            id = "deepseek-chat",
+            displayName = "DeepSeek Chat",
+            shortName = "DeepSeek",
+            provider = AiProvider.DEEPSEEK,
+            description = "DeepSeek general dialogue and reasoning engine.",
+            supportsVision = false,
+            requiredApiProvider = DetectedApiProvider.DEEPSEEK
+        ),
+        FiberModelOption(
+            id = "llama-3.3-70b-versatile",
+            displayName = "Groq Llama 3.3 70B",
+            shortName = "Groq",
+            provider = AiProvider.GROQ,
+            description = "Ultra-fast Llama inference powered by Groq.",
+            supportsVision = false,
+            requiredApiProvider = DetectedApiProvider.GROQ
+        ),
+        FiberModelOption(
+            id = "mistral-large-latest",
+            displayName = "Mistral Large",
+            shortName = "Mistral",
+            provider = AiProvider.MISTRAL,
+            description = "Mistral flagship multilingual and coding model.",
+            supportsVision = false,
+            requiredApiProvider = DetectedApiProvider.MISTRAL
+        ),
+        FiberModelOption(
+            id = "sonar-pro",
+            displayName = "Perplexity Sonar Pro",
+            shortName = "Perplexity",
+            provider = AiProvider.PERPLEXITY,
+            description = "Live web-grounded answers powered by Perplexity Sonar.",
+            supportsVision = false,
+            requiredApiProvider = DetectedApiProvider.PERPLEXITY
+        ),
+        FiberModelOption(
+            id = "command-r-plus",
+            displayName = "Cohere Command R+",
+            shortName = "Cohere",
+            provider = AiProvider.COHERE,
+            description = "Enterprise synthesis and structured analysis via Cohere.",
+            supportsVision = false,
+            requiredApiProvider = DetectedApiProvider.COHERE
+        ),
+        FiberModelOption(
+            id = "openrouter/auto",
+            displayName = "OpenRouter Auto",
+            shortName = "OpenRouter",
+            provider = AiProvider.OPENROUTER,
+            description = "Access hundreds of models through a single OpenRouter key.",
+            supportsVision = false,
+            requiredApiProvider = DetectedApiProvider.OPENROUTER
         )
     )
 
     fun findById(id: String): FiberModelOption =
         all.firstOrNull { it.id == id } ?: all.first()
+
+    fun preferredModelFor(provider: DetectedApiProvider): FiberModelOption =
+        all.firstOrNull { it.requiredApiProvider == provider } ?: findById("custom-api")
 }
 
 data class NlpAnalysisResult(

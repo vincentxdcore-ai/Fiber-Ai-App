@@ -3,8 +3,11 @@ package com.example.data.ai
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -47,14 +50,17 @@ object ApiHealthChecker {
         .writeTimeout(12, TimeUnit.SECONDS)
         .build()
 
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
     suspend fun checkOnline(
         rawKey: String,
-        customEndpoint: String = ""
+        customEndpoint: String = "",
+        preferredProvider: DetectedApiProvider? = null
     ): ApiCheckState = withContext(Dispatchers.IO) {
         val cleanKey = ApiDetector.extractCleanKey(rawKey)
         if (cleanKey.isEmpty()) {
             return@withContext ApiCheckState.OfflineOrError(
-                provider = DetectedApiProvider.UNKNOWN,
+                provider = preferredProvider ?: DetectedApiProvider.UNKNOWN,
                 message = "The API box is blank. Paste an API key first."
             )
         }
@@ -63,36 +69,42 @@ object ApiHealthChecker {
             !customEndpoint.trim().startsWith("https://", ignoreCase = true)
         ) {
             return@withContext ApiCheckState.OfflineOrError(
-                provider = DetectedApiProvider.UNKNOWN,
+                provider = preferredProvider ?: DetectedApiProvider.UNKNOWN,
                 message = "Custom base URL must start with https:// to protect your API key."
             )
         }
 
-        val detection = ApiDetector.detectProvider(cleanKey, customEndpoint)
+        val detection = ApiDetector.detectProvider(cleanKey, customEndpoint, preferredProvider)
         if (detection.provider == DetectedApiProvider.UNKNOWN || detection.resolvedEndpoint.isEmpty()) {
             return@withContext ApiCheckState.OfflineOrError(
                 provider = DetectedApiProvider.UNKNOWN,
-                message = "Could not auto-detect an endpoint for this key. Add an https:// base URL or paste an OpenAI, Anthropic, Groq, OpenRouter, xAI, or Gemini key."
+                message = "Could not auto-detect an endpoint. Tap a provider chip (Claude, Gemini, ChatGPT, Grok, Meta AI, etc.) or add an https:// URL."
             )
         }
 
-        val probeUrl = "${detection.resolvedEndpoint.trimEnd('/')}/models"
-        val requestBuilder = Request.Builder()
-            .url(probeUrl)
-            .get()
-
-        when (detection.provider) {
-            DetectedApiProvider.ANTHROPIC -> {
-                requestBuilder
+        val requestBuilder = if (detection.provider == DetectedApiProvider.PERPLEXITY) {
+            val probeBody = JSONObject().apply {
+                put("model", detection.provider.defaultModelId)
+                put("max_tokens", 1)
+                put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
+            }
+            Request.Builder()
+                .url("${detection.resolvedEndpoint.trimEnd('/')}/chat/completions")
+                .addHeader("Authorization", "Bearer $cleanKey")
+                .post(probeBody.toString().toRequestBody(jsonMediaType))
+        } else {
+            val probeUrl = "${detection.resolvedEndpoint.trimEnd('/')}/models"
+            val builder = Request.Builder().url(probeUrl).get()
+            when (detection.provider) {
+                DetectedApiProvider.ANTHROPIC -> builder
                     .addHeader("x-api-key", cleanKey)
                     .addHeader("anthropic-version", "2023-06-01")
+                DetectedApiProvider.GEMINI_API -> builder
+                    .addHeader("x-goog-api-key", cleanKey)
+                else -> builder
+                    .addHeader("Authorization", "Bearer $cleanKey")
             }
-            DetectedApiProvider.GEMINI_API -> {
-                requestBuilder.addHeader("x-goog-api-key", cleanKey)
-            }
-            else -> {
-                requestBuilder.addHeader("Authorization", "Bearer $cleanKey")
-            }
+            builder
         }
 
         val startMs = System.currentTimeMillis()
@@ -159,7 +171,7 @@ object ApiHealthChecker {
     }
 
     private fun parseDiscoveredModels(provider: DetectedApiProvider, body: String): List<String> {
-        return runCatching {
+        val parsed = runCatching {
             val root = JSONObject(body)
             val result = mutableListOf<String>()
             when (provider) {
@@ -185,5 +197,17 @@ object ApiHealthChecker {
             }
             result.distinct().take(12)
         }.getOrDefault(emptyList())
+
+        if (parsed.isNotEmpty()) return parsed
+
+        return when (provider) {
+            DetectedApiProvider.PERPLEXITY -> listOf("sonar-pro", "sonar", "sonar-reasoning")
+            DetectedApiProvider.META_AI -> listOf(
+                "Llama-3.3-70B-Instruct",
+                "Llama-4-Scout-17B-16E-Instruct-FP8",
+                "Llama-4-Maverick-17B-128E-Instruct-FP8"
+            )
+            else -> listOf(provider.defaultModelId).filter { it.isNotBlank() }
+        }
     }
 }

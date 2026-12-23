@@ -36,19 +36,20 @@ class CustomApiClient {
         systemPrompt: String,
         history: List<ChatTurn>,
         userMessage: String,
-        imageBitmap: Bitmap? = null
+        imageBitmap: Bitmap? = null,
+        preferredProvider: DetectedApiProvider? = null
     ): Flow<String> = flow {
         val cleanKey = ApiDetector.extractCleanKey(apiKey)
         if (cleanKey.isEmpty()) {
             throw CustomApiException(
-                "Custom API Model requires an API key. Open Voice and Engines and enter your key in the blank box."
+                "This model requires an API key. Open Voice and Engines and enter your key in the blank box."
             )
         }
 
-        val detection = ApiDetector.detectProvider(cleanKey, customEndpoint)
+        val detection = ApiDetector.detectProvider(cleanKey, customEndpoint, preferredProvider)
         if (detection.provider == DetectedApiProvider.UNKNOWN || detection.resolvedEndpoint.isEmpty()) {
             throw CustomApiException(
-                "Could not auto-detect an API provider from your key. Check it in Voice and Engines."
+                "Could not auto-detect an API provider from your key. Select a provider chip in Voice and Engines."
             )
         }
 
@@ -141,7 +142,7 @@ class CustomApiClient {
             put("model", modelId)
             put("stream", true)
             put("messages", messages)
-            if (!modelId.startsWith("o3")) {
+            if (!modelId.startsWith("o3") && !modelId.contains("reasoner", ignoreCase = true)) {
                 put("temperature", 0.65)
             }
         }
@@ -352,13 +353,14 @@ class CustomApiClient {
         customEndpoint: String,
         customModelName: String,
         systemPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        preferredProvider: DetectedApiProvider? = null
     ): String = withContext(Dispatchers.IO) {
         val cleanKey = ApiDetector.extractCleanKey(apiKey)
         if (cleanKey.isEmpty()) {
-            throw CustomApiException("Enter your API key in Voice and Engines to run NLP analysis with Custom API Model.")
+            throw CustomApiException("Enter your API key in Voice and Engines to run NLP analysis with this model.")
         }
-        val detection = ApiDetector.detectProvider(cleanKey, customEndpoint)
+        val detection = ApiDetector.detectProvider(cleanKey, customEndpoint, preferredProvider)
         if (detection.provider == DetectedApiProvider.UNKNOWN || detection.resolvedEndpoint.isEmpty()) {
             throw CustomApiException("Could not auto-detect an API provider from your key.")
         }

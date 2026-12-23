@@ -178,30 +178,25 @@ class FiberAiEngine {
         strictNoEmoji: Boolean = true,
         openAiApiKey: String = "",
         customApiEndpoint: String = "",
-        customModelName: String = ""
+        customModelName: String = "",
+        customProviderOverride: DetectedApiProvider? = null
     ): Flow<String> {
         val sysText = composeSystemInstruction(userName, voiceMode, strictNoEmoji)
 
-        if (modelOption.provider == AiProvider.CUSTOM_API) {
+        if (modelOption.provider != AiProvider.GEMINI_BUILTIN) {
+            val isCustomModel = modelOption.provider == AiProvider.CUSTOM_API
+            val effectiveProvider = modelOption.requiredApiProvider ?: customProviderOverride
+            val effectiveModel = if (isCustomModel) customModelName else modelOption.id
+            val effectiveEndpoint = if (isCustomModel) customApiEndpoint else ""
             return customApiClient.streamChat(
                 apiKey = openAiApiKey,
-                customEndpoint = customApiEndpoint,
-                customModelName = customModelName,
+                customEndpoint = effectiveEndpoint,
+                customModelName = effectiveModel,
                 systemPrompt = sysText,
                 history = history,
                 userMessage = userMessage,
-                imageBitmap = imageBitmap
-            )
-        }
-
-        if (modelOption.provider == AiProvider.OPENAI) {
-            return openAiClient.streamChat(
-                modelId = modelOption.id,
-                systemPrompt = sysText,
-                history = history,
-                userMessage = userMessage,
-                imageBitmap = imageBitmap,
-                apiKeyOverride = openAiApiKey
+                imageBitmap = if (modelOption.supportsVision) imageBitmap else null,
+                preferredProvider = effectiveProvider
             )
         }
 
@@ -270,28 +265,22 @@ class FiberAiEngine {
         modelOption: FiberModelOption,
         openAiApiKey: String = "",
         customApiEndpoint: String = "",
-        customModelName: String = ""
+        customModelName: String = "",
+        customProviderOverride: DetectedApiProvider? = null
     ): NlpAnalysisResult {
         val sys = "Output JSON with fields: summary, sentiment (Positive|Neutral|Negative|Mixed), sentimentScore (-1.0 to 1.0), tone, language, readingLevel, keyEntities (string[]), actionItems (string[]), polishedRewrite. Do not use emojis."
-        val raw = when {
-            modelOption.provider == AiProvider.CUSTOM_API && modelOption.isAvailable(openAiApiKey) -> {
-                customApiClient.completeJson(
-                    apiKey = openAiApiKey,
-                    customEndpoint = customApiEndpoint,
-                    customModelName = customModelName,
-                    systemPrompt = sys,
-                    userPrompt = inputText
-                )
-            }
-            modelOption.provider == AiProvider.OPENAI && modelOption.isAvailable(openAiApiKey) -> {
-                openAiClient.completeJson(
-                    modelId = modelOption.id,
-                    systemPrompt = sys,
-                    userPrompt = inputText,
-                    apiKeyOverride = openAiApiKey
-                )
-            }
-            else -> executeAnalysisWithFailover(inputText)
+        val raw = if (modelOption.provider != AiProvider.GEMINI_BUILTIN && openAiApiKey.isNotBlank()) {
+            val isCustomModel = modelOption.provider == AiProvider.CUSTOM_API
+            customApiClient.completeJson(
+                apiKey = openAiApiKey,
+                customEndpoint = if (isCustomModel) customApiEndpoint else "",
+                customModelName = if (isCustomModel) customModelName else modelOption.id,
+                systemPrompt = sys,
+                userPrompt = inputText,
+                preferredProvider = modelOption.requiredApiProvider ?: customProviderOverride
+            )
+        } else {
+            executeAnalysisWithFailover(inputText)
         }
 
         if (raw.isBlank()) {
