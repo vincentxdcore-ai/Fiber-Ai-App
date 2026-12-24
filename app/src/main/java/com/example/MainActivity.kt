@@ -310,6 +310,7 @@ private fun FiberMainScaffold(
                     isSearchOpen = uiState.isSearchOpen,
                     searchQuery = uiState.searchQuery,
                     showSearchAndIncognito = uiState.activeTab == FiberTab.CHAT || uiState.activeTab == FiberTab.HISTORY,
+                    isDrawerOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
                     onMenuClick = { scope.launch { drawerState.open() } },
                     onSearchToggle = { open ->
                         viewModel.toggleSearch(open)
@@ -337,24 +338,33 @@ private fun FiberMainScaffold(
                             FiberTab.CHAT -> {
                                 Column(modifier = Modifier.fillMaxSize()) {
                                     Box(modifier = Modifier.weight(1f)) {
+                                        val isInlineListening = voiceState is VoiceRuntimeState.Listening && !uiState.isVoiceOverlayOpen
+                                        val isVoicePlaying = voiceState is VoiceRuntimeState.Speaking || voiceState is VoiceRuntimeState.Synthesizing
                                         ChatScreen(
                                             userName = settings.userName,
                                             messages = uiState.messages,
                                             isGenerating = uiState.isGenerating,
                                             streamingMessageId = uiState.streamingMessageId,
                                             isIncognito = uiState.isIncognito,
+                                            isListening = isInlineListening,
+                                            isVoiceSpeaking = isVoicePlaying,
+                                            speakingMessageId = uiState.speakingMessageId,
                                             activeModelShortName = currentModel.shortName,
                                             errorMessage = uiState.errorMessage,
                                             statusNotice = uiState.statusNotice,
-                                            onSpeakMessage = viewModel::speakMessage,
+                                            onSpeakMessage = viewModel::toggleSpeakMessage,
                                             onDismissBanner = viewModel::clearError
                                         )
                                     }
+                                    val isInlineListeningBar = voiceState is VoiceRuntimeState.Listening && !uiState.isVoiceOverlayOpen
+                                    val isVoicePlayingBar = voiceState is VoiceRuntimeState.Speaking || voiceState is VoiceRuntimeState.Synthesizing
                                     FiberComposerBar(
                                         inputText = uiState.inputText,
                                         attachedImageUri = uiState.attachedImageUri,
                                         isGenerating = uiState.isGenerating,
-                                        isListening = voiceState is VoiceRuntimeState.Listening && !uiState.isVoiceOverlayOpen,
+                                        isListening = isInlineListeningBar,
+                                        isVoiceSpeaking = isVoicePlayingBar,
+                                        isActionsSheetOpen = showActionsSheet,
                                         onInputChange = viewModel::updateInputText,
                                         onRemoveAttachment = { viewModel.attachImage(null) },
                                         onPlusClick = { showActionsSheet = true },
@@ -415,6 +425,9 @@ private fun FiberMainScaffold(
                                 onSpeechPitchChange = viewModel::updateSpeechPitch,
                                 onStrictNoEmojiChange = viewModel::updateStrictNoEmoji,
                                 onThemeModeChange = viewModel::updateThemeMode,
+                                onVoiceEngineChange = viewModel::updateVoiceEngine,
+                                onFishAudioReferenceIdChange = viewModel::updateFishAudioReferenceId,
+                                onFishAudioModelChange = viewModel::updateFishAudioModel,
                                 onTestVoice = viewModel::testVoiceSample
                             )
                         }
@@ -458,6 +471,7 @@ private fun FiberMainScaffold(
         ) {
             LiveVoiceOverlay(
                 modelShortName = currentModel.shortName,
+                voiceEngine = settings.voiceEngine,
                 voiceState = voiceState,
                 transcript = uiState.voiceTranscript,
                 replyText = uiState.voiceReplyText,

@@ -2,6 +2,8 @@ package com.example.data.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,24 +14,45 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.core.EmojiSanitizer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 import java.util.UUID
+
+enum class VoiceEngine(val label: String) {
+    DEVICE_TTS("Device Voice"),
+    FISH_AUDIO("Fish Audio")
+}
 
 sealed interface VoiceRuntimeState {
     data object Idle : VoiceRuntimeState
     data class Listening(val partialText: String = "", val rmsDb: Float = 0f) : VoiceRuntimeState
+    data object Synthesizing : VoiceRuntimeState
     data object Speaking : VoiceRuntimeState
     data class Error(val message: String) : VoiceRuntimeState
 }
 
 class FiberVoiceManager(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val fishAudioClient = FishAudioTtsClient()
+
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var mediaPlayer: MediaPlayer? = null
+    private var currentFishTempFile: File? = null
+    private var activeFishJob: Job? = null
 
     private val _state = MutableStateFlow<VoiceRuntimeState>(VoiceRuntimeState.Idle)
     val state: StateFlow<VoiceRuntimeState> = _state.asStateFlow()
@@ -38,6 +61,11 @@ class FiberVoiceManager(private val context: Context) {
     private var onSpeechFinished: (() -> Unit)? = null
     private var speechRate = 1.0f
     private var speechPitch = 1.0f
+
+    private var voiceEngine: VoiceEngine = VoiceEngine.DEVICE_TTS
+    private var fishAudioApiKey: String = ""
+    private var fishAudioReferenceId: String = ""
+    private var fishAudioModel: String = "s1"
 
     init {
         initTts()
@@ -60,7 +88,9 @@ class FiberVoiceManager(private val context: Context) {
                             if (_state.value is VoiceRuntimeState.Speaking) {
                                 _state.value = VoiceRuntimeState.Idle
                             }
-                            onSpeechFinished?.invoke()
+                            val callback = onSpeechFinished
+                            onSpeechFinished = null
+                            callback?.invoke()
                         }
                     }
 
@@ -84,6 +114,18 @@ class FiberVoiceManager(private val context: Context) {
         speechPitch = pitch.coerceIn(0.7f, 1.3f)
         tts?.setSpeechRate(speechRate)
         tts?.setPitch(speechPitch)
+    }
+
+    fun updateVoiceEngine(
+        engine: VoiceEngine,
+        fishApiKey: String,
+        fishReferenceId: String,
+        fishModel: String
+    ) {
+        voiceEngine = engine
+        fishAudioApiKey = fishApiKey
+        fishAudioReferenceId = fishReferenceId.trim()
+        fishAudioModel = fishModel.trim().ifBlank { "s1" }
     }
 
     fun startListening(onResult: (String) -> Unit) {
@@ -134,27 +176,160 @@ class FiberVoiceManager(private val context: Context) {
             return
         }
         mainHandler.post {
+            stopActivePlaybackOnly()
             onSpeechFinished = onDone
-            if (!ttsReady) {
-                _state.value = VoiceRuntimeState.Error("Voice playback engine is still initializing.")
-                return@post
-            }
-            tts?.setSpeechRate(speechRate)
-            tts?.setPitch(speechPitch)
-            val utteranceId = UUID.randomUUID().toString()
-            _state.value = VoiceRuntimeState.Speaking
-            val result = tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            if (result != TextToSpeech.SUCCESS) {
-                _state.value = VoiceRuntimeState.Error("Could not start spoken playback.")
+
+            if (voiceEngine == VoiceEngine.FISH_AUDIO) {
+                speakWithFishAudio(spokenText)
+            } else {
+                speakWithDeviceTts(spokenText)
             }
         }
+    }
+
+    private fun speakWithDeviceTts(spokenText: String) {
+        if (!ttsReady) {
+            onSpeechFinished = null
+            _state.value = VoiceRuntimeState.Error("Voice playback engine is still initializing.")
+            return
+        }
+        tts?.setSpeechRate(speechRate)
+        tts?.setPitch(speechPitch)
+        val utteranceId = UUID.randomUUID().toString()
+        _state.value = VoiceRuntimeState.Speaking
+        val result = tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        if (result != TextToSpeech.SUCCESS) {
+            onSpeechFinished = null
+            _state.value = VoiceRuntimeState.Error("Could not start spoken playback.")
+        }
+    }
+
+    private fun speakWithFishAudio(spokenText: String) {
+        val apiKey = fishAudioApiKey
+        if (apiKey.isBlank()) {
+            onSpeechFinished = null
+            _state.value = VoiceRuntimeState.Error(
+                "Fish Audio key needed. Add your Fish Audio API key in Voice and Engines."
+            )
+            return
+        }
+
+        val refId = fishAudioReferenceId
+        val model = fishAudioModel
+        val speed = speechRate
+        _state.value = VoiceRuntimeState.Synthesizing
+
+        activeFishJob = voiceScope.launch {
+            val result = try {
+                fishAudioClient.synthesizeSpeech(
+                    context = context.applicationContext,
+                    text = spokenText,
+                    apiKey = apiKey,
+                    referenceId = refId,
+                    model = model,
+                    speed = speed
+                )
+            } catch (e: CancellationException) {
+                throw e
+            }
+
+            if (!isActive) return@launch
+
+            result.onSuccess { audioFile ->
+                currentFishTempFile = audioFile
+                startMediaPlayer(audioFile)
+            }.onFailure { err ->
+                onSpeechFinished = null
+                _state.value = VoiceRuntimeState.Error(
+                    err.localizedMessage ?: "Fish Audio could not synthesize speech."
+                )
+            }
+        }
+    }
+
+    private fun startMediaPlayer(audioFile: File) {
+        releaseMediaPlayerOnly()
+        try {
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(audioFile.absolutePath)
+                setOnPreparedListener { mp ->
+                    if (mediaPlayer === mp) {
+                        _state.value = VoiceRuntimeState.Speaking
+                        mp.start()
+                    } else {
+                        runCatching { mp.release() }
+                    }
+                }
+                setOnCompletionListener {
+                    mainHandler.post {
+                        cleanupTempAudioFile()
+                        releaseMediaPlayerOnly()
+                        if (_state.value is VoiceRuntimeState.Speaking) {
+                            _state.value = VoiceRuntimeState.Idle
+                        }
+                        val callback = onSpeechFinished
+                        onSpeechFinished = null
+                        callback?.invoke()
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    mainHandler.post {
+                        cleanupTempAudioFile()
+                        releaseMediaPlayerOnly()
+                        onSpeechFinished = null
+                        _state.value = VoiceRuntimeState.Error("Could not play Fish Audio clip.")
+                    }
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = player
+        } catch (e: Exception) {
+            cleanupTempAudioFile()
+            releaseMediaPlayerOnly()
+            onSpeechFinished = null
+            _state.value = VoiceRuntimeState.Error(
+                e.localizedMessage ?: "Unable to play Fish Audio stream."
+            )
+        }
+    }
+
+    private fun stopActivePlaybackOnly() {
+        activeFishJob?.cancel()
+        activeFishJob = null
+        releaseMediaPlayerOnly()
+        cleanupTempAudioFile()
+        runCatching { tts?.stop() }
+    }
+
+    private fun releaseMediaPlayerOnly() {
+        mediaPlayer?.let { mp ->
+            runCatching {
+                if (mp.isPlaying) mp.stop()
+            }
+            runCatching { mp.release() }
+        }
+        mediaPlayer = null
+    }
+
+    private fun cleanupTempAudioFile() {
+        currentFishTempFile?.let { file ->
+            runCatching { if (file.exists()) file.delete() }
+        }
+        currentFishTempFile = null
     }
 
     fun stopSpeaking() {
         mainHandler.post {
             onSpeechFinished = null
-            runCatching { tts?.stop() }
-            if (_state.value is VoiceRuntimeState.Speaking) {
+            stopActivePlaybackOnly()
+            if (_state.value is VoiceRuntimeState.Speaking || _state.value is VoiceRuntimeState.Synthesizing) {
                 _state.value = VoiceRuntimeState.Idle
             }
         }
@@ -227,9 +402,10 @@ class FiberVoiceManager(private val context: Context) {
         mainHandler.post {
             onSpeechFinished = null
             onFinalTranscript = null
+            stopActivePlaybackOnly()
+            voiceScope.cancel()
             runCatching { recognizer?.destroy() }
             recognizer = null
-            runCatching { tts?.stop() }
             runCatching { tts?.shutdown() }
             tts = null
         }

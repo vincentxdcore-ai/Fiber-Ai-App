@@ -1,6 +1,15 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -40,9 +49,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -61,6 +73,8 @@ fun FiberComposerBar(
     attachedImageUri: String?,
     isGenerating: Boolean,
     isListening: Boolean,
+    isVoiceSpeaking: Boolean = false,
+    isActionsSheetOpen: Boolean = false,
     onInputChange: (String) -> Unit,
     onRemoveAttachment: () -> Unit,
     onPlusClick: () -> Unit,
@@ -138,7 +152,12 @@ fun FiberComposerBar(
                     .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left '+' circular button
+                // Left '+' circular button with smooth rotation reaction
+                val plusRotation by animateFloatAsState(
+                    targetValue = if (isActionsSheetOpen) 45f else 0f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "composer_plus_rotate"
+                )
                 IconButton(
                     onClick = onPlusClick,
                     modifier = Modifier
@@ -149,14 +168,16 @@ fun FiberComposerBar(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(colors.subtleSurface),
+                            .background(if (isActionsSheetOpen) colors.terracottaSoft else colors.subtleSurface),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = stringResource(R.string.cd_add_attachment),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp)
+                            tint = if (isActionsSheetOpen) FiberTerracotta else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .rotate(plusRotation)
                         )
                     }
                 }
@@ -189,26 +210,55 @@ fun FiberComposerBar(
                     )
                 }
 
-                // Dictation microphone button
+                // Dictation microphone button with live listening pulse halo
+                val micPulseTransition = rememberInfiniteTransition(label = "mic_pulse")
+                val micHaloScale by micPulseTransition.animateFloat(
+                    initialValue = 0.85f,
+                    targetValue = 1.22f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 700),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "mic_halo_scale"
+                )
                 IconButton(
                     onClick = onDictateClick,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("dictate_mic_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = stringResource(R.string.cd_voice_dictation),
-                        tint = if (isListening) FiberTerracotta else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(23.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isListening) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .scale(micHaloScale)
+                                    .clip(CircleShape)
+                                    .background(FiberTerracotta.copy(alpha = 0.18f))
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = stringResource(R.string.cd_voice_dictation),
+                            tint = if (isListening) FiberTerracotta else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .size(23.dp)
+                                .scale(if (isListening) 1.08f else 1f)
+                        )
+                    }
                 }
 
                 // Right solid obsidian action circle (Waveform / Send / Stop)
+                val primaryButtonScale by animateFloatAsState(
+                    targetValue = if (isGenerating || hasDraft || isVoiceSpeaking) 1.05f else 1f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "primary_action_scale"
+                )
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .size(48.dp)
+                        .scale(primaryButtonScale)
                         .clip(CircleShape)
                         .clickable {
                             when {
@@ -257,6 +307,7 @@ fun FiberComposerBar(
                                 )
                                 else -> VoiceWaveformIcon(
                                     color = colors.onObsidian,
+                                    isActive = isListening || isVoiceSpeaking,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -345,16 +396,32 @@ private fun FiberNavItem(
     icon: @Composable (Boolean) -> Unit
 ) {
     val colors = FiberThemeTokens.colors
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "nav_icon_scale"
+    )
+    val pillColor by animateColorAsState(
+        targetValue = if (selected) colors.navActivePill else colors.canvasOuter,
+        animationSpec = tween(220),
+        label = "nav_pill_color"
+    )
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(24.dp),
-        color = if (selected) colors.navActivePill else colors.canvasOuter,
+        color = pillColor,
         modifier = Modifier
             .height(48.dp)
             .width(68.dp)
             .testTag(testTag)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.scale(iconScale)
+        ) {
             icon(selected)
         }
     }

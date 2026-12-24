@@ -5,7 +5,8 @@ enum class DetectedApiProvider(
     val shortBadge: String,
     val defaultEndpoint: String,
     val defaultModelId: String,
-    val keyPrefixHint: String
+    val keyPrefixHint: String,
+    val isVoiceProvider: Boolean = false
 ) {
     OPENAI(
         displayName = "ChatGPT (OpenAI)",
@@ -104,6 +105,14 @@ enum class DetectedApiProvider(
         defaultEndpoint = "https://router.huggingface.co/v1",
         defaultModelId = "meta-llama/Llama-3.3-70B-Instruct",
         keyPrefixHint = "hf_..."
+    ),
+    FISH_AUDIO(
+        displayName = "Fish Audio (Live Voice)",
+        shortBadge = "Fish Audio",
+        defaultEndpoint = "https://api.fish.audio",
+        defaultModelId = "s1",
+        keyPrefixHint = "Fish Audio API key",
+        isVoiceProvider = true
     ),
     OPENAI_COMPATIBLE(
         displayName = "Custom HTTPS API",
@@ -260,6 +269,7 @@ object ApiDetector {
             "together" in lower -> DetectedApiProvider.TOGETHER
             "fireworks" in lower -> DetectedApiProvider.FIREWORKS
             "huggingface" in lower -> DetectedApiProvider.HUGGINGFACE
+            "fish.audio" in lower -> DetectedApiProvider.FISH_AUDIO
             "openai.com" in lower -> DetectedApiProvider.OPENAI
             else -> DetectedApiProvider.OPENAI_COMPATIBLE
         }

@@ -1,5 +1,20 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,12 +32,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,12 +48,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -46,10 +65,12 @@ import coil.compose.AsyncImage
 import com.example.core.GreetingHelper
 import com.example.data.local.MessageEntity
 import com.example.ui.components.FiberMarkdownText
+import com.example.ui.components.FiberRobotMood
 import com.example.ui.components.FiberStarburstEmblem
 import com.example.ui.theme.FiberTerracotta
 import com.example.ui.theme.FiberThemeTokens
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.delay
 
 @Composable
 fun ChatScreen(
@@ -58,15 +79,33 @@ fun ChatScreen(
     isGenerating: Boolean,
     streamingMessageId: String?,
     isIncognito: Boolean,
+    isListening: Boolean = false,
+    isVoiceSpeaking: Boolean = false,
+    speakingMessageId: String? = null,
     activeModelShortName: String,
     errorMessage: String?,
     statusNotice: String?,
-    onSpeakMessage: (String) -> Unit,
+    onSpeakMessage: (String, String) -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
     val greeting = remember(userName) { GreetingHelper.greetingForTime(userName) }
+    var reactionTapCount by remember { mutableIntStateOf(0) }
+    var reactionBubble by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(reactionTapCount) {
+        if (reactionTapCount > 0) {
+            val cues = listOf(
+                "Robot online and ready to help.",
+                "Tap the waveform anytime for Fish Audio Live Voice.",
+                "Switch AI engines or add keys in Voice and Engines."
+            )
+            reactionBubble = cues[(reactionTapCount - 1) % cues.size]
+            delay(2800L)
+            reactionBubble = null
+        }
+    }
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.content?.length) {
         if (messages.isNotEmpty()) {
@@ -76,7 +115,14 @@ fun ChatScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         if (messages.isEmpty()) {
-            // Exact pristine empty state from the user's screenshot
+            val heroMood = when {
+                !errorMessage.isNullOrBlank() -> FiberRobotMood.ALERT
+                isGenerating -> FiberRobotMood.THINKING
+                isListening -> FiberRobotMood.LISTENING
+                isVoiceSpeaking -> FiberRobotMood.SPEAKING
+                isIncognito -> FiberRobotMood.INCOGNITO
+                else -> FiberRobotMood.HAPPY
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -85,9 +131,12 @@ fun ChatScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 FiberStarburstEmblem(
-                    size = 96.dp,
+                    size = 104.dp,
                     color = FiberTerracotta,
-                    isThinking = isGenerating
+                    isThinking = isGenerating,
+                    mood = heroMood,
+                    interactive = true,
+                    onTapReaction = { reactionTapCount += 1 }
                 )
                 Spacer(modifier = Modifier.height(22.dp))
                 Text(
@@ -96,6 +145,26 @@ fun ChatScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
+                AnimatedVisibility(
+                    visible = !reactionBubble.isNullOrBlank(),
+                    enter = fadeIn() + scaleIn(initialScale = 0.92f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.94f)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = FiberThemeTokens.colors.terracottaSoft,
+                        border = BorderStroke(1.dp, FiberTerracotta.copy(alpha = 0.35f)),
+                        modifier = Modifier.padding(top = 12.dp)
+                    ) {
+                        Text(
+                            text = reactionBubble.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FiberTerracotta,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
+                    }
+                }
                 if (isIncognito) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
@@ -123,8 +192,9 @@ fun ChatScreen(
                         AssistantMessageBlock(
                             message = msg,
                             isStreaming = isGenerating && msg.id == streamingMessageId,
+                            isSpeakingThisMessage = isVoiceSpeaking && speakingMessageId == msg.id,
                             fallbackModelName = activeModelShortName,
-                            onSpeak = { onSpeakMessage(msg.content) }
+                            onSpeak = { onSpeakMessage(msg.id, msg.content) }
                         )
                     }
                 }
@@ -211,11 +281,25 @@ private fun UserMessageBubble(message: MessageEntity) {
 private fun AssistantMessageBlock(
     message: MessageEntity,
     isStreaming: Boolean,
+    isSpeakingThisMessage: Boolean,
     fallbackModelName: String,
     onSpeak: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember(message.id) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2000L)
+            copied = false
+        }
+    }
+
+    val avatarMood = when {
+        isStreaming -> FiberRobotMood.THINKING
+        isSpeakingThisMessage -> FiberRobotMood.SPEAKING
+        else -> FiberRobotMood.HAPPY
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -226,9 +310,11 @@ private fun AssistantMessageBlock(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FiberStarburstEmblem(
-                size = 26.dp,
+                size = 28.dp,
                 color = FiberTerracotta,
-                isThinking = isStreaming
+                isThinking = isStreaming,
+                mood = avatarMood,
+                interactive = true
             )
             Text(
                 text = "Fiber",
@@ -256,6 +342,22 @@ private fun AssistantMessageBlock(
         }
 
         if (!isStreaming && message.content.isNotBlank()) {
+            val copyScale by animateFloatAsState(
+                targetValue = if (copied) 1.15f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                label = "copy_icon_scale"
+            )
+            val speakTransition = rememberInfiniteTransition(label = "speak_icon_pulse")
+            val speakPulse by speakTransition.animateFloat(
+                initialValue = 0.94f,
+                targetValue = 1.14f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 520),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "speak_pulse"
+            )
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -266,21 +368,49 @@ private fun AssistantMessageBlock(
                         copied = true
                     }
                 ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Rounded.Check else Icons.Outlined.ContentCopy,
-                        contentDescription = if (copied) "Copied reply" else "Copy reply",
-                        tint = if (copied) FiberThemeTokens.colors.sage else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                    AnimatedContent(
+                        targetState = copied,
+                        transitionSpec = { (fadeIn() + scaleIn()) togetherWith (fadeOut() + scaleOut()) },
+                        label = "copy_icon_swap"
+                    ) { isCopied ->
+                        Icon(
+                            imageVector = if (isCopied) Icons.Rounded.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = if (isCopied) "Copied reply" else "Copy reply",
+                            tint = if (isCopied) FiberThemeTokens.colors.sage else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .scale(copyScale)
+                        )
+                    }
+                }
+                AnimatedVisibility(visible = copied) {
+                    Text(
+                        text = "Copied",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FiberThemeTokens.colors.sage,
+                        modifier = Modifier.padding(end = 4.dp)
                     )
                 }
+
                 IconButton(onClick = onSpeak) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
-                        contentDescription = "Read reply aloud",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
+                        imageVector = if (isSpeakingThisMessage) Icons.Rounded.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
+                        contentDescription = if (isSpeakingThisMessage) "Stop speaking" else "Read reply aloud",
+                        tint = if (isSpeakingThisMessage) FiberTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(19.dp)
+                            .scale(if (isSpeakingThisMessage) speakPulse else 1f)
                     )
                 }
+                AnimatedVisibility(visible = isSpeakingThisMessage) {
+                    Text(
+                        text = "Speaking",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FiberTerracotta,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
+
                 message.latencyMs?.let { ms ->
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(

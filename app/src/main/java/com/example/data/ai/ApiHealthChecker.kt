@@ -78,8 +78,12 @@ object ApiHealthChecker {
         if (detection.provider == DetectedApiProvider.UNKNOWN || detection.resolvedEndpoint.isEmpty()) {
             return@withContext ApiCheckState.OfflineOrError(
                 provider = DetectedApiProvider.UNKNOWN,
-                message = "Could not auto-detect an endpoint. Tap a provider chip (Claude, Gemini, ChatGPT, Grok, Meta AI, etc.) or add an https:// URL."
+                message = "Could not auto-detect an endpoint. Tap a provider chip (Claude, Gemini, ChatGPT, Grok, Meta AI, Fish Audio, etc.) or add an https:// URL."
             )
+        }
+
+        if (detection.provider == DetectedApiProvider.FISH_AUDIO) {
+            return@withContext checkFishAudioOnline(cleanKey, detection.resolvedEndpoint)
         }
 
         val requestBuilder = if (detection.provider == DetectedApiProvider.PERPLEXITY) {
@@ -209,5 +213,100 @@ object ApiHealthChecker {
             )
             else -> listOf(provider.defaultModelId).filter { it.isNotBlank() }
         }
+    }
+
+    private fun checkFishAudioOnline(
+        cleanKey: String,
+        endpoint: String
+    ): ApiCheckState {
+        val baseUrl = endpoint.trimEnd('/')
+        val creditRequest = Request.Builder()
+            .url("$baseUrl/wallet/self/api-credit")
+            .addHeader("Authorization", "Bearer $cleanKey")
+            .get()
+            .build()
+
+        val startMs = System.currentTimeMillis()
+        return try {
+            client.newCall(creditRequest).execute().use { response ->
+                val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                when {
+                    response.isSuccessful -> {
+                        val voices = fetchFishAudioVoices(baseUrl, cleanKey)
+                        val voiceNote = if (voices.isNotEmpty()) {
+                            " • ${voices.size} voices ready"
+                        } else {
+                            ""
+                        }
+                        ApiCheckState.OnlineValid(
+                            provider = DetectedApiProvider.FISH_AUDIO,
+                            latencyMs = latency,
+                            discoveredModels = voices,
+                            summary = "Fish Audio is online (${latency}ms)$voiceNote"
+                        )
+                    }
+                    response.code == 401 || response.code == 403 -> {
+                        ApiCheckState.OnlineInvalidKey(
+                            provider = DetectedApiProvider.FISH_AUDIO,
+                            httpCode = response.code,
+                            latencyMs = latency,
+                            message = "Fish Audio is online (${latency}ms), but the key was rejected (HTTP ${response.code})."
+                        )
+                    }
+                    response.code == 429 -> {
+                        ApiCheckState.OnlineRateLimited(
+                            provider = DetectedApiProvider.FISH_AUDIO,
+                            latencyMs = latency,
+                            message = "Fish Audio is online (${latency}ms), currently rate-limited (HTTP 429)."
+                        )
+                    }
+                    else -> {
+                        ApiCheckState.OfflineOrError(
+                            provider = DetectedApiProvider.FISH_AUDIO,
+                            message = "Fish Audio returned HTTP ${response.code}."
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: UnknownHostException) {
+            ApiCheckState.OfflineOrError(
+                provider = DetectedApiProvider.FISH_AUDIO,
+                message = "Offline or DNS unreachable for Fish Audio."
+            )
+        } catch (_: SocketTimeoutException) {
+            ApiCheckState.OfflineOrError(
+                provider = DetectedApiProvider.FISH_AUDIO,
+                message = "Fish Audio timed out. Check your internet connection."
+            )
+        } catch (e: IOException) {
+            ApiCheckState.OfflineOrError(
+                provider = DetectedApiProvider.FISH_AUDIO,
+                message = e.localizedMessage ?: "Network error contacting Fish Audio."
+            )
+        }
+    }
+
+    private fun fetchFishAudioVoices(baseUrl: String, cleanKey: String): List<String> {
+        val modelRequest = Request.Builder()
+            .url("$baseUrl/model?page_size=8&sort_by=task_count")
+            .addHeader("Authorization", "Bearer $cleanKey")
+            .get()
+            .build()
+        return runCatching {
+            client.newCall(modelRequest).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val raw = resp.body?.string().orEmpty()
+                val items = JSONObject(raw).optJSONArray("items") ?: return@use emptyList()
+                val ids = mutableListOf<String>()
+                for (i in 0 until items.length()) {
+                    val obj = items.optJSONObject(i) ?: continue
+                    val id = obj.optString("_id").trim()
+                    if (id.isNotBlank()) ids += id
+                }
+                ids.distinct()
+            }
+        }.getOrDefault(emptyList())
     }
 }

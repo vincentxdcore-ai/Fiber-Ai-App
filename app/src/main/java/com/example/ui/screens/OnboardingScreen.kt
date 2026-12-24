@@ -72,6 +72,7 @@ import com.example.data.remote.UserProfile
 import com.example.data.remote.UserProfileRepository
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutWithCredentialClear
+import com.example.ui.components.FiberRobotMood
 import com.example.ui.components.FiberStarburstEmblem
 import com.example.ui.theme.FiberTerracotta
 import com.example.ui.theme.FiberThemeTokens
@@ -479,7 +480,11 @@ private fun GoogleAuthEntryStep(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(modifier = Modifier.height(8.dp))
-        FiberStarburstEmblem(size = 86.dp)
+        FiberStarburstEmblem(
+            size = 90.dp,
+            mood = if (isBusy) FiberRobotMood.THINKING else FiberRobotMood.HAPPY,
+            interactive = true
+        )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = if (mode == AuthMode.SIGN_UP) "Sign up with Google" else "Log in to Fiber",
@@ -695,7 +700,11 @@ private fun VerifyPasswordStep(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        FiberStarburstEmblem(size = 82.dp)
+        FiberStarburstEmblem(
+            size = 86.dp,
+            mood = if (isBusy) FiberRobotMood.THINKING else FiberRobotMood.HAPPY,
+            interactive = true
+        )
         Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = "Confirm your password",
@@ -847,7 +856,15 @@ private fun AgeAndNameStep(
             .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        FiberStarburstEmblem(size = 74.dp)
+        FiberStarburstEmblem(
+            size = 78.dp,
+            mood = when {
+                isBusy -> FiberRobotMood.THINKING
+                name.trim().isNotEmpty() -> FiberRobotMood.EXCITED
+                else -> FiberRobotMood.HAPPY
+            },
+            interactive = true
+        )
         Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = "Finish creating your account",
@@ -1063,7 +1080,11 @@ private fun GreetingRevealStep(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        FiberStarburstEmblem(size = 110.dp, isThinking = true)
+        FiberStarburstEmblem(
+            size = 112.dp,
+            mood = FiberRobotMood.EXCITED,
+            interactive = true
+        )
         Spacer(modifier = Modifier.height(26.dp))
         Text(
             text = greeting,

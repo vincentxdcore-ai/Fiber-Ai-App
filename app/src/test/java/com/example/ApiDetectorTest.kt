@@ -124,4 +124,22 @@ class ApiDetectorTest {
         assertEquals(metaModel.id, FiberModelCatalog.preferredModelFor(DetectedApiProvider.META_AI).id)
         assertEquals(perplexityModel.id, FiberModelCatalog.preferredModelFor(DetectedApiProvider.PERPLEXITY).id)
     }
+
+    @Test
+    fun fishAudio_providerDetectionAndClassification() {
+        val byEndpoint = ApiDetector.detectProvider(
+            rawInput = "fish-key-sample-1234567890",
+            customEndpoint = "https://api.fish.audio"
+        )
+        assertEquals(DetectedApiProvider.FISH_AUDIO, byEndpoint.provider)
+        assertTrue(byEndpoint.provider.isVoiceProvider)
+
+        val byChip = ApiDetector.detectProvider(
+            rawInput = "fish-key-sample-1234567890",
+            preferredProvider = DetectedApiProvider.FISH_AUDIO
+        )
+        assertEquals(DetectedApiProvider.FISH_AUDIO, byChip.provider)
+        assertEquals("https://api.fish.audio", byChip.resolvedEndpoint)
+        assertEquals("s1", byChip.provider.defaultModelId)
+    }
 }

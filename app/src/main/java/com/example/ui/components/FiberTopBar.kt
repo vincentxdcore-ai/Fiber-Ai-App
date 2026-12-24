@@ -1,6 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -26,8 +29,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -45,6 +50,7 @@ fun FiberTopBar(
     isSearchOpen: Boolean,
     searchQuery: String,
     showSearchAndIncognito: Boolean,
+    isDrawerOpen: Boolean = false,
     onMenuClick: () -> Unit,
     onSearchToggle: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -136,7 +142,10 @@ fun FiberTopBar(
                     onClick = onMenuClick,
                     modifier = Modifier.testTag("open_drawer_button")
                 ) {
-                    MinimalMenuIcon(color = MaterialTheme.colorScheme.onSurface)
+                    MinimalMenuIcon(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        isOpen = isDrawerOpen
+                    )
                 }
             }
 
@@ -201,9 +210,15 @@ fun FiberTopBar(
                                 modifier = Modifier.size(22.dp)
                             )
                         }
+                        val incognitoPillScale by animateFloatAsState(
+                            targetValue = if (isIncognito) 1.04f else 1f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            label = "incognito_pill_scale"
+                        )
                         Surface(
                             shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
-                            color = if (isIncognito) colors.terracottaSoft else colors.pill
+                            color = if (isIncognito) colors.terracottaSoft else colors.pill,
+                            modifier = Modifier.scale(incognitoPillScale)
                         ) {
                             IconButton(
                                 onClick = onIncognitoToggle,

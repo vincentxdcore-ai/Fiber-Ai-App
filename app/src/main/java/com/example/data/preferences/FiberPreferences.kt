@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.DeviceSecretCipher
 import com.example.data.ai.ApiDetector
 import com.example.data.ai.DetectedApiProvider
+import com.example.data.voice.VoiceEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
@@ -39,8 +40,14 @@ data class FiberSettings(
     val customApiEndpoint: String = "",
     val customModelName: String = "",
     val customProviderName: String = "",
-    val providerApiKeys: Map<String, String> = emptyMap()
+    val providerApiKeys: Map<String, String> = emptyMap(),
+    val voiceEngine: VoiceEngine = VoiceEngine.DEVICE_TTS,
+    val fishAudioReferenceId: String = DEFAULT_FISH_AUDIO_REFERENCE_ID,
+    val fishAudioModel: String = "s1"
 ) {
+    companion object {
+        const val DEFAULT_FISH_AUDIO_REFERENCE_ID = "8ccfe37143c2450bacc72dbf643fd270"
+    }
     fun keyForProvider(provider: DetectedApiProvider): String {
         val direct = providerApiKeys[provider.name].orEmpty()
         if (direct.isNotBlank()) return direct
@@ -83,11 +90,16 @@ class FiberPreferencesRepository(private val context: Context) {
         val CUSTOM_API_ENDPOINT = stringPreferencesKey("custom_api_endpoint")
         val CUSTOM_MODEL_NAME = stringPreferencesKey("custom_model_name")
         val CUSTOM_PROVIDER_NAME = stringPreferencesKey("custom_provider_name")
+        val VOICE_ENGINE = stringPreferencesKey("voice_engine")
+        val FISH_AUDIO_REF_ID = stringPreferencesKey("fish_audio_ref_id")
+        val FISH_AUDIO_MODEL = stringPreferencesKey("fish_audio_model")
     }
 
     val settings: Flow<FiberSettings> = context.fiberDataStore.data.map { prefs ->
         val rawTheme = prefs[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name
         val themeMode = runCatching { ThemeMode.valueOf(rawTheme) }.getOrDefault(ThemeMode.LIGHT)
+        val rawVoiceEngine = prefs[Keys.VOICE_ENGINE] ?: VoiceEngine.DEVICE_TTS.name
+        val voiceEngine = runCatching { VoiceEngine.valueOf(rawVoiceEngine) }.getOrDefault(VoiceEngine.DEVICE_TTS)
         val decodedApiKey = prefs[Keys.OPENAI_API_KEY_ENC]
             ?.let(DeviceSecretCipher::decrypt)
             .orEmpty()
@@ -112,7 +124,10 @@ class FiberPreferencesRepository(private val context: Context) {
             customApiEndpoint = prefs[Keys.CUSTOM_API_ENDPOINT] ?: "",
             customModelName = prefs[Keys.CUSTOM_MODEL_NAME] ?: "",
             customProviderName = prefs[Keys.CUSTOM_PROVIDER_NAME] ?: "",
-            providerApiKeys = decodedProviderKeys
+            providerApiKeys = decodedProviderKeys,
+            voiceEngine = voiceEngine,
+            fishAudioReferenceId = prefs[Keys.FISH_AUDIO_REF_ID] ?: FiberSettings.DEFAULT_FISH_AUDIO_REFERENCE_ID,
+            fishAudioModel = prefs[Keys.FISH_AUDIO_MODEL] ?: "s1"
         )
     }
 
@@ -137,6 +152,9 @@ class FiberPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.CUSTOM_API_ENDPOINT)
             prefs.remove(Keys.CUSTOM_MODEL_NAME)
             prefs.remove(Keys.CUSTOM_PROVIDER_NAME)
+            prefs.remove(Keys.VOICE_ENGINE)
+            prefs.remove(Keys.FISH_AUDIO_REF_ID)
+            prefs.remove(Keys.FISH_AUDIO_MODEL)
             prefs[Keys.ONBOARDING_DONE] = false
         }
     }
@@ -177,6 +195,22 @@ class FiberPreferencesRepository(private val context: Context) {
         context.fiberDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
+    suspend fun updateVoiceEngine(engine: VoiceEngine) {
+        context.fiberDataStore.edit { it[Keys.VOICE_ENGINE] = engine.name }
+    }
+
+    suspend fun updateFishAudioReferenceId(referenceId: String) {
+        val clean = referenceId.trim()
+        context.fiberDataStore.edit { prefs ->
+            prefs[Keys.FISH_AUDIO_REF_ID] = clean
+        }
+    }
+
+    suspend fun updateFishAudioModel(model: String) {
+        val clean = model.trim().ifBlank { "s1" }
+        context.fiberDataStore.edit { it[Keys.FISH_AUDIO_MODEL] = clean }
+    }
+
     suspend fun saveProviderApiConfig(
         provider: DetectedApiProvider,
         apiKey: String,
@@ -201,22 +235,32 @@ class FiberPreferencesRepository(private val context: Context) {
                     prefs.remove(Keys.CUSTOM_MODEL_NAME)
                     prefs.remove(Keys.CUSTOM_PROVIDER_NAME)
                 }
+                if (provider == DetectedApiProvider.FISH_AUDIO) {
+                    prefs[Keys.VOICE_ENGINE] = VoiceEngine.DEVICE_TTS.name
+                }
             } else {
                 currentMap[provider.name] = clean
-                val encryptedSingle = DeviceSecretCipher.encrypt(clean)
-                if (encryptedSingle.isNotEmpty()) {
-                    prefs[Keys.OPENAI_API_KEY_ENC] = encryptedSingle
-                }
-                prefs[Keys.CUSTOM_PROVIDER_NAME] = provider.name
-                if (cleanEndpoint.isEmpty()) {
-                    prefs.remove(Keys.CUSTOM_API_ENDPOINT)
+                if (provider.isVoiceProvider) {
+                    prefs[Keys.VOICE_ENGINE] = VoiceEngine.FISH_AUDIO.name
+                    if (cleanModel.isNotBlank()) {
+                        prefs[Keys.FISH_AUDIO_MODEL] = cleanModel
+                    }
                 } else {
-                    prefs[Keys.CUSTOM_API_ENDPOINT] = cleanEndpoint
-                }
-                if (cleanModel.isEmpty()) {
-                    prefs.remove(Keys.CUSTOM_MODEL_NAME)
-                } else {
-                    prefs[Keys.CUSTOM_MODEL_NAME] = cleanModel
+                    val encryptedSingle = DeviceSecretCipher.encrypt(clean)
+                    if (encryptedSingle.isNotEmpty()) {
+                        prefs[Keys.OPENAI_API_KEY_ENC] = encryptedSingle
+                    }
+                    prefs[Keys.CUSTOM_PROVIDER_NAME] = provider.name
+                    if (cleanEndpoint.isEmpty()) {
+                        prefs.remove(Keys.CUSTOM_API_ENDPOINT)
+                    } else {
+                        prefs[Keys.CUSTOM_API_ENDPOINT] = cleanEndpoint
+                    }
+                    if (cleanModel.isEmpty()) {
+                        prefs.remove(Keys.CUSTOM_MODEL_NAME)
+                    } else {
+                        prefs[Keys.CUSTOM_MODEL_NAME] = cleanModel
+                    }
                 }
             }
 
@@ -238,6 +282,7 @@ class FiberPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.CUSTOM_API_ENDPOINT)
             prefs.remove(Keys.CUSTOM_MODEL_NAME)
             prefs.remove(Keys.CUSTOM_PROVIDER_NAME)
+            prefs[Keys.VOICE_ENGINE] = VoiceEngine.DEVICE_TTS.name
         }
     }
 

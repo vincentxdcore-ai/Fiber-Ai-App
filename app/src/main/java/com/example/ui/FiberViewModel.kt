@@ -24,6 +24,7 @@ import com.example.data.preferences.FiberSettings
 import com.example.data.preferences.ThemeMode
 import com.example.data.remote.UserProfileRepository
 import com.example.data.voice.FiberVoiceManager
+import com.example.data.voice.VoiceEngine
 import com.example.data.voice.VoiceRuntimeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -73,7 +74,8 @@ data class FiberUiState(
     val nlpInputText: String = "",
     val nlpState: NlpStudioUiState = NlpStudioUiState.Idle,
     val selectedArtifactId: String? = null,
-    val apiCheckState: ApiCheckState = ApiCheckState.Idle
+    val apiCheckState: ApiCheckState = ApiCheckState.Idle,
+    val speakingMessageId: String? = null
 )
 
 class FiberViewModel(
@@ -125,6 +127,21 @@ class FiberViewModel(
             preferences.settings.collectLatest { pref ->
                 _isSettingsLoaded.value = true
                 voiceManager.updateVoiceParams(pref.speechRate, pref.speechPitch)
+                voiceManager.updateVoiceEngine(
+                    engine = pref.voiceEngine,
+                    fishApiKey = pref.keyForProvider(DetectedApiProvider.FISH_AUDIO),
+                    fishReferenceId = pref.fishAudioReferenceId,
+                    fishModel = pref.fishAudioModel
+                )
+            }
+        }
+        viewModelScope.launch {
+            voiceManager.state.collectLatest { runtime ->
+                if (runtime is VoiceRuntimeState.Idle || runtime is VoiceRuntimeState.Error) {
+                    _uiState.update { current ->
+                        if (current.speakingMessageId != null) current.copy(speakingMessageId = null) else current
+                    }
+                }
             }
         }
     }
@@ -351,7 +368,7 @@ class FiberViewModel(
                 customEndpoint = rawEndpoint,
                 customModelName = resolvedModel
             )
-            if (activateCustomModel) {
+            if (activateCustomModel && !detection.provider.isVoiceProvider) {
                 val useUniversalCustom = rawEndpoint.isNotBlank() ||
                     (trimmedModel.isNotBlank() && trimmedModel != detection.provider.defaultModelId) ||
                     FiberModelCatalog.all.none { it.requiredApiProvider == detection.provider }
@@ -362,9 +379,14 @@ class FiberViewModel(
                 }
                 preferences.updateSelectedModel(targetModelId)
             }
+            val notice = if (detection.provider == DetectedApiProvider.FISH_AUDIO) {
+                "Protected Fish Audio Live Voice key saved & activated."
+            } else {
+                "Protected ${detection.provider.displayName} key saved on device."
+            }
             _uiState.update {
                 it.copy(
-                    statusNotice = "Protected ${detection.provider.displayName} key saved on device.",
+                    statusNotice = notice,
                     errorMessage = null
                 )
             }
@@ -455,6 +477,28 @@ class FiberViewModel(
 
     fun updateThemeMode(mode: ThemeMode) {
         viewModelScope.launch { preferences.updateThemeMode(mode) }
+    }
+
+    fun updateVoiceEngine(engine: VoiceEngine) {
+        viewModelScope.launch {
+            preferences.updateVoiceEngine(engine)
+            val fishKey = settings.value.keyForProvider(DetectedApiProvider.FISH_AUDIO)
+            if (engine == VoiceEngine.FISH_AUDIO && fishKey.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        statusNotice = "Fish Audio selected. Paste your Fish Audio API key in the blank box above."
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateFishAudioReferenceId(referenceId: String) {
+        viewModelScope.launch { preferences.updateFishAudioReferenceId(referenceId) }
+    }
+
+    fun updateFishAudioModel(model: String) {
+        viewModelScope.launch { preferences.updateFishAudioModel(model) }
     }
 
     fun sendMessage(
@@ -674,7 +718,25 @@ class FiberViewModel(
     }
 
     fun speakMessage(text: String) {
+        _uiState.update { it.copy(speakingMessageId = null) }
         voiceManager.speak(text)
+    }
+
+    fun toggleSpeakMessage(messageId: String, text: String) {
+        val currentSpeaking = _uiState.value.speakingMessageId
+        val activePlayback = voiceState.value is VoiceRuntimeState.Speaking ||
+            voiceState.value is VoiceRuntimeState.Synthesizing
+        if (currentSpeaking == messageId && activePlayback) {
+            voiceManager.stopSpeaking()
+            _uiState.update { it.copy(speakingMessageId = null) }
+        } else {
+            _uiState.update { it.copy(speakingMessageId = messageId) }
+            voiceManager.speak(text) {
+                _uiState.update { current ->
+                    if (current.speakingMessageId == messageId) current.copy(speakingMessageId = null) else current
+                }
+            }
+        }
     }
 
     fun updateNlpInput(value: String) {

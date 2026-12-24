@@ -39,7 +39,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.voice.VoiceEngine
 import com.example.data.voice.VoiceRuntimeState
+import com.example.ui.components.FiberRobotMood
 import com.example.ui.components.FiberStarburstEmblem
 import com.example.ui.theme.FiberTerracotta
 import com.example.ui.theme.FiberThemeTokens
@@ -48,6 +50,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 @Composable
 fun LiveVoiceOverlay(
     modelShortName: String,
+    voiceEngine: VoiceEngine = VoiceEngine.DEVICE_TTS,
     voiceState: VoiceRuntimeState,
     transcript: String,
     replyText: String,
@@ -62,6 +65,7 @@ fun LiveVoiceOverlay(
     val colors = FiberThemeTokens.colors
     val rmsTarget = when (voiceState) {
         is VoiceRuntimeState.Listening -> voiceState.rmsDb
+        is VoiceRuntimeState.Synthesizing -> 0.30f
         is VoiceRuntimeState.Speaking -> 0.45f
         else -> 0f
     }
@@ -73,8 +77,9 @@ fun LiveVoiceOverlay(
 
     val statusLabel = when {
         isThinking -> "Thinking"
+        voiceState is VoiceRuntimeState.Synthesizing -> "Fish Audio..."
         voiceState is VoiceRuntimeState.Listening -> "Listening"
-        voiceState is VoiceRuntimeState.Speaking -> "Speaking"
+        voiceState is VoiceRuntimeState.Speaking -> if (voiceEngine == VoiceEngine.FISH_AUDIO) "Fish Audio Live" else "Speaking"
         voiceState is VoiceRuntimeState.Error -> "Tap mic to retry"
         else -> "Ready"
     }
@@ -113,9 +118,9 @@ fun LiveVoiceOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Voice",
+                        text = if (voiceEngine == VoiceEngine.FISH_AUDIO) "Fish Audio" else "Voice",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = if (voiceEngine == VoiceEngine.FISH_AUDIO) FiberTerracotta else MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = modelShortName,
@@ -127,7 +132,11 @@ fun LiveVoiceOverlay(
             Text(
                 text = statusLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (isThinking || voiceState is VoiceRuntimeState.Listening) FiberTerracotta else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isThinking || voiceState is VoiceRuntimeState.Listening || voiceState is VoiceRuntimeState.Synthesizing) {
+                    FiberTerracotta
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
         }
 
@@ -162,11 +171,20 @@ fun LiveVoiceOverlay(
                     color = colors.sheet
                 ) {
                     Box(contentAlignment = Alignment.Center) {
+                        val liveMood = when {
+                            isThinking || voiceState is VoiceRuntimeState.Synthesizing -> FiberRobotMood.THINKING
+                            voiceState is VoiceRuntimeState.Listening -> FiberRobotMood.LISTENING
+                            voiceState is VoiceRuntimeState.Speaking -> FiberRobotMood.SPEAKING
+                            voiceState is VoiceRuntimeState.Error -> FiberRobotMood.ALERT
+                            else -> FiberRobotMood.HAPPY
+                        }
                         FiberStarburstEmblem(
-                            size = 92.dp,
+                            size = 96.dp,
                             color = FiberTerracotta,
-                            isThinking = isThinking,
-                            pulseStrength = smoothPulse
+                            isThinking = isThinking || voiceState is VoiceRuntimeState.Synthesizing,
+                            pulseStrength = smoothPulse,
+                            mood = liveMood,
+                            interactive = true
                         )
                     }
                 }
@@ -219,14 +237,17 @@ fun LiveVoiceOverlay(
                 IconButton(
                     onClick = {
                         when {
-                            isThinking || voiceState is VoiceRuntimeState.Speaking -> onInterrupt()
+                            isThinking || voiceState is VoiceRuntimeState.Speaking || voiceState is VoiceRuntimeState.Synthesizing -> onInterrupt()
                             voiceState is VoiceRuntimeState.Listening -> onInterrupt()
                             else -> onStartListening()
                         }
                     },
                     modifier = Modifier.testTag("voice_overlay_primary_button")
                 ) {
-                    val stopVisible = isThinking || voiceState is VoiceRuntimeState.Speaking || voiceState is VoiceRuntimeState.Listening
+                    val stopVisible = isThinking ||
+                        voiceState is VoiceRuntimeState.Speaking ||
+                        voiceState is VoiceRuntimeState.Synthesizing ||
+                        voiceState is VoiceRuntimeState.Listening
                     Icon(
                         imageVector = if (stopVisible) Icons.Rounded.Stop else Icons.Outlined.Mic,
                         contentDescription = if (stopVisible) "Stop listening or speaking" else "Start listening",
