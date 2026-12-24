@@ -46,7 +46,8 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         }
 
         if (BuildConfig.DEBUG) {
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+            // Fixed debug token: register this exact value once in Firebase App Check → Manage debug tokens.
+            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA) ?: "6d3a2afb-0377-4687-9081-2a49b56b577d"
             if (!debugToken.isNullOrEmpty()) {
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
                 val prefs = context.getSharedPreferences(
