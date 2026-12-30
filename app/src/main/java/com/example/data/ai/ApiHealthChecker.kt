@@ -3,8 +3,8 @@ package com.example.data.ai
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.data.network.FiberHttpClient
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -12,7 +12,6 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.util.concurrent.TimeUnit
 
 sealed interface ApiCheckState {
     data object Idle : ApiCheckState
@@ -44,11 +43,7 @@ sealed interface ApiCheckState {
 }
 
 object ApiHealthChecker {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val client = FiberHttpClient.healthCheck
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 

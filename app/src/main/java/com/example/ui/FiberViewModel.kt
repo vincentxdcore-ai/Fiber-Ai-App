@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.CreatorIdentity
 import com.example.core.EmojiSanitizer
 import com.example.data.FiberRepository
 import com.example.data.ai.ApiCheckState
@@ -24,9 +25,12 @@ import com.example.data.preferences.FiberSettings
 import com.example.data.preferences.ThemeMode
 import com.example.data.remote.UserProfileRepository
 import com.example.data.voice.FiberVoiceManager
+import com.example.data.voice.VoiceApiScanner
 import com.example.data.voice.VoiceEngine
 import com.example.data.voice.VoiceRuntimeState
+import com.example.data.voice.VoiceScanState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +79,7 @@ data class FiberUiState(
     val nlpState: NlpStudioUiState = NlpStudioUiState.Idle,
     val selectedArtifactId: String? = null,
     val apiCheckState: ApiCheckState = ApiCheckState.Idle,
+    val voiceScanState: VoiceScanState = VoiceScanState.Idle,
     val speakingMessageId: String? = null
 )
 
@@ -480,13 +485,20 @@ class FiberViewModel(
     }
 
     fun updateVoiceEngine(engine: VoiceEngine) {
+        val current = settings.value
+        val fishKey = current.keyForProvider(DetectedApiProvider.FISH_AUDIO)
+        voiceManager.updateVoiceEngine(
+            engine = engine,
+            fishApiKey = fishKey,
+            fishReferenceId = current.fishAudioReferenceId,
+            fishModel = current.fishAudioModel
+        )
         viewModelScope.launch {
             preferences.updateVoiceEngine(engine)
-            val fishKey = settings.value.keyForProvider(DetectedApiProvider.FISH_AUDIO)
             if (engine == VoiceEngine.FISH_AUDIO && fishKey.isBlank()) {
                 _uiState.update {
                     it.copy(
-                        statusNotice = "Fish Audio selected. Paste your Fish Audio API key in the blank box above."
+                        statusNotice = "Fish Audio selected. Paste your API key in the Voice API tab."
                     )
                 }
             }
@@ -494,11 +506,96 @@ class FiberViewModel(
     }
 
     fun updateFishAudioReferenceId(referenceId: String) {
-        viewModelScope.launch { preferences.updateFishAudioReferenceId(referenceId) }
+        val clean = referenceId.trim()
+        val current = settings.value
+        voiceManager.updateVoiceEngine(
+            engine = current.voiceEngine,
+            fishApiKey = current.keyForProvider(DetectedApiProvider.FISH_AUDIO),
+            fishReferenceId = clean,
+            fishModel = current.fishAudioModel
+        )
+        viewModelScope.launch { preferences.updateFishAudioReferenceId(clean) }
     }
 
     fun updateFishAudioModel(model: String) {
-        viewModelScope.launch { preferences.updateFishAudioModel(model) }
+        val clean = model.trim().ifBlank { "s1" }
+        val current = settings.value
+        voiceManager.updateVoiceEngine(
+            engine = current.voiceEngine,
+            fishApiKey = current.keyForProvider(DetectedApiProvider.FISH_AUDIO),
+            fishReferenceId = current.fishAudioReferenceId,
+            fishModel = clean
+        )
+        viewModelScope.launch { preferences.updateFishAudioModel(clean) }
+    }
+
+    fun resetVoiceScanState() {
+        if (_uiState.value.voiceScanState !is VoiceScanState.Idle) {
+            _uiState.update { it.copy(voiceScanState = VoiceScanState.Idle) }
+        }
+    }
+
+    fun scanVoiceApiAndModel(
+        rawApiKey: String,
+        modelName: String,
+        voiceId: String
+    ) {
+        val keyToScan = rawApiKey.ifBlank {
+            settings.value.keyForProvider(DetectedApiProvider.FISH_AUDIO)
+        }
+        _uiState.update { it.copy(voiceScanState = VoiceScanState.Scanning) }
+        viewModelScope.launch {
+            val result = VoiceApiScanner.scanFishAudio(
+                rawApiKey = keyToScan,
+                modelName = modelName,
+                voiceId = voiceId
+            )
+            _uiState.update { it.copy(voiceScanState = result) }
+        }
+    }
+
+    fun saveVoiceApiConfig(
+        rawApiKey: String,
+        modelName: String,
+        voiceId: String
+    ) {
+        val cleanModel = modelName.trim().ifBlank { "s1" }
+        val cleanVoiceId = voiceId.trim()
+        val candidateKey = ApiDetector.extractCleanKey(rawApiKey)
+            .ifBlank { settings.value.keyForProvider(DetectedApiProvider.FISH_AUDIO) }
+
+        if (candidateKey.isEmpty()) {
+            _uiState.update {
+                it.copy(errorMessage = "Paste a Fish Audio API key in the Voice API box first.")
+            }
+            return
+        }
+
+        // Update immediately so Test Voice works right away without waiting for DataStore disk flush.
+        voiceManager.updateVoiceEngine(
+            engine = VoiceEngine.FISH_AUDIO,
+            fishApiKey = candidateKey,
+            fishReferenceId = cleanVoiceId,
+            fishModel = cleanModel
+        )
+
+        viewModelScope.launch {
+            preferences.saveProviderApiConfig(
+                provider = DetectedApiProvider.FISH_AUDIO,
+                apiKey = candidateKey,
+                customEndpoint = "",
+                customModelName = cleanModel
+            )
+            preferences.updateFishAudioModel(cleanModel)
+            preferences.updateFishAudioReferenceId(cleanVoiceId)
+            preferences.updateVoiceEngine(VoiceEngine.FISH_AUDIO)
+            _uiState.update {
+                it.copy(
+                    statusNotice = "Voice API saved & active ($cleanModel).",
+                    errorMessage = null
+                )
+            }
+        }
     }
 
     fun sendMessage(
@@ -557,19 +654,24 @@ class FiberViewModel(
 
         val startTime = System.currentTimeMillis()
         generationJob = viewModelScope.launch {
+            // Save the user turn concurrently so the AI stream starts immediately on frame 0.
             if (!state.isIncognito) {
-                repository.saveConversationAndMessage(
-                    conversationId = conversationId,
-                    title = threadTitle,
-                    modelId = model.id,
-                    message = userMsg
-                )
+                launch(Dispatchers.IO) {
+                    repository.saveConversationAndMessage(
+                        conversationId = conversationId,
+                        title = threadTitle,
+                        modelId = model.id,
+                        message = userMsg
+                    )
+                }
             }
 
             val accumulated = StringBuilder()
             try {
-                val bitmap = repository.loadScaledBitmap(imageUri)
+                val bitmap = if (imageUri != null) repository.loadScaledBitmap(imageUri) else null
                 val (resolvedKey, resolvedOverride, resolvedEndpoint, resolvedModelName) = resolveEngineCredentials(pref, model)
+                var lastUiPushMs = 0L
+                var emittedFirst = false
                 aiEngine.streamReply(
                     modelOption = model,
                     userName = pref.userName,
@@ -584,21 +686,30 @@ class FiberViewModel(
                     customProviderOverride = resolvedOverride
                 ).collect { delta ->
                     accumulated.append(delta)
-                    val display = EmojiSanitizer.sanitize(accumulated.toString(), pref.strictNoEmoji)
-                    _uiState.update { current ->
-                        val updated = current.messages.map { msg ->
-                            if (msg.id == assistantMsgId) msg.copy(content = display) else msg
-                        }
-                        current.copy(
-                            messages = updated,
-                            voiceReplyText = if (fromVoice) display else current.voiceReplyText,
-                            voiceIsThinking = false
+                    val nowMs = System.currentTimeMillis()
+                    if (!emittedFirst || nowMs - lastUiPushMs >= 24L) {
+                        emittedFirst = true
+                        lastUiPushMs = nowMs
+                        val display = CreatorIdentity.sanitizeCreatorAttribution(
+                            EmojiSanitizer.sanitize(accumulated.toString(), pref.strictNoEmoji)
                         )
+                        _uiState.update { current ->
+                            val updated = current.messages.map { msg ->
+                                if (msg.id == assistantMsgId) msg.copy(content = display) else msg
+                            }
+                            current.copy(
+                                messages = updated,
+                                voiceReplyText = if (fromVoice) display else current.voiceReplyText,
+                                voiceIsThinking = false
+                            )
+                        }
                     }
                 }
 
                 val latency = System.currentTimeMillis() - startTime
-                val finalText = EmojiSanitizer.sanitize(accumulated.toString(), pref.strictNoEmoji).trim()
+                val finalText = CreatorIdentity.sanitizeCreatorAttribution(
+                    EmojiSanitizer.sanitize(accumulated.toString(), pref.strictNoEmoji).trim()
+                )
                 val completedMsg = placeholderMsg.copy(
                     content = finalText,
                     latencyMs = latency,

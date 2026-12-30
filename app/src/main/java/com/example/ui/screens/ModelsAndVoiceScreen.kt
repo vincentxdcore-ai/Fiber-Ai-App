@@ -67,15 +67,24 @@ import com.example.data.ai.FiberModelCatalog
 import com.example.data.preferences.FiberSettings
 import com.example.data.preferences.ThemeMode
 import com.example.data.voice.VoiceEngine
+import com.example.data.voice.VoiceRuntimeState
+import com.example.data.voice.VoiceScanState
 import com.example.ui.theme.FiberTerracotta
 import com.example.ui.theme.FiberThemeTokens
 import com.example.ui.theme.JetBrainsMonoFontFamily
+
+private enum class ModelsTab(val label: String) {
+    ENGINES("AI Engines"),
+    VOICE_API("Voice API")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelsAndVoiceScreen(
     settings: FiberSettings,
     apiCheckState: ApiCheckState,
+    voiceState: VoiceRuntimeState,
+    voiceScanState: VoiceScanState,
     onBackToChat: () -> Unit,
     onSelectModel: (String) -> Unit,
     onCheckApiOnline: (String, String, DetectedApiProvider?) -> Unit,
@@ -94,12 +103,17 @@ fun ModelsAndVoiceScreen(
     onVoiceEngineChange: (VoiceEngine) -> Unit,
     onFishAudioReferenceIdChange: (String) -> Unit,
     onFishAudioModelChange: (String) -> Unit,
+    onScanVoiceApi: (String, String, String) -> Unit,
+    onResetVoiceScan: () -> Unit,
+    onSaveVoiceApiConfig: (String, String, String) -> Unit,
     onTestVoice: () -> Unit
 ) {
     BackHandler(onBack = onBackToChat)
 
     val colors = FiberThemeTokens.colors
     val clipboard = LocalClipboardManager.current
+
+    var activeSection by remember { mutableStateOf(ModelsTab.ENGINES) }
 
     // Blank box by default — never pre-filled with any existing or bundled key.
     var apiKeyDraft by remember { mutableStateOf("") }
@@ -154,12 +168,66 @@ fun ModelsAndVoiceScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Connect your own API key via the protected blank box, check if it is online, or use Fiber Core.",
+                    text = if (activeSection == ModelsTab.VOICE_API) {
+                        "Paste your Voice API key, type a voice model or ID, and scan to check if it is active and supported."
+                    } else {
+                        "Connect your own API key via the protected blank box, check if it is online, or use Fiber Core."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ModelsTab.entries.forEach { tab ->
+                        val selected = activeSection == tab
+                        Surface(
+                            onClick = { activeSection = tab },
+                            shape = CircleShape,
+                            color = if (selected) colors.obsidian else colors.subtleSurface,
+                            border = BorderStroke(1.dp, if (selected) colors.obsidian else colors.border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("models_subtab_${tab.name}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) colors.onObsidian else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
+            if (activeSection == ModelsTab.VOICE_API) {
+                item {
+                    VoiceApiTabContent(
+                        settings = settings,
+                        voiceState = voiceState,
+                        voiceScanState = voiceScanState,
+                        onVoiceEngineChange = onVoiceEngineChange,
+                        onScanVoiceApi = onScanVoiceApi,
+                        onResetVoiceScan = onResetVoiceScan,
+                        onSaveVoiceApiConfig = onSaveVoiceApiConfig,
+                        onRemoveVoiceApiKey = { onRemoveProviderApiKey(DetectedApiProvider.FISH_AUDIO) },
+                        onFishAudioModelChange = onFishAudioModelChange,
+                        onFishAudioReferenceIdChange = onFishAudioReferenceIdChange,
+                        onAutoSpeakChange = onAutoSpeakChange,
+                        onContinuousVoiceChange = onContinuousVoiceChange,
+                        onSpeechRateChange = onSpeechRateChange,
+                        onSpeechPitchChange = onSpeechPitchChange,
+                        onTestVoice = onTestVoice
+                    )
+                }
+            }
+
+            if (activeSection == ModelsTab.ENGINES) {
             // Protected Blank API Box, Reader, Auto-Detector & Live Online Checker
             item {
                 val hasProtectedKey = savedProviders.isNotEmpty()
@@ -876,280 +944,7 @@ fun ModelsAndVoiceScreen(
                 }
             }
 
-            // Voice Interaction Controls
-            item {
-                Text(
-                    text = "Voice interaction",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = colors.subtleSurface,
-                    border = BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        val fishKey = settings.keyForProvider(DetectedApiProvider.FISH_AUDIO)
-                        Text(
-                            text = "Live voice output",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            VoiceEngine.entries.forEach { engine ->
-                                val active = settings.voiceEngine == engine
-                                Surface(
-                                    onClick = { onVoiceEngineChange(engine) },
-                                    shape = CircleShape,
-                                    color = if (active) colors.obsidian else colors.sheet,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (active) colors.obsidian else colors.border
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("voice_engine_${engine.name}")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = engine.label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (active) colors.onObsidian else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (settings.voiceEngine == VoiceEngine.FISH_AUDIO || fishKey.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colors.sheet,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (fishKey.isNotBlank()) colors.sage.copy(alpha = 0.4f) else FiberTerracotta.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = if (fishKey.isNotBlank()) {
-                                            "Fish Audio Live Voice ready (${ApiDetector.maskKey(fishKey)})"
-                                        } else {
-                                            "Paste your Fish Audio API key in the blank box above and tap Fish Audio."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (fishKey.isNotBlank()) colors.sage else FiberTerracotta
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        listOf("s1", "speech-1.6", "speech-1.5").forEach { fishModelId ->
-                                            val picked = settings.fishAudioModel == fishModelId
-                                            Surface(
-                                                onClick = { onFishAudioModelChange(fishModelId) },
-                                                shape = CircleShape,
-                                                color = if (picked) colors.terracottaSoft else colors.subtleSurface,
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (picked) FiberTerracotta else colors.border
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        text = fishModelId,
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    var fishRefDraft by remember {
-                                        mutableStateOf(settings.fishAudioReferenceId)
-                                    }
-                                    LaunchedEffect(settings.fishAudioReferenceId) {
-                                        if (settings.fishAudioReferenceId != fishRefDraft) {
-                                            fishRefDraft = settings.fishAudioReferenceId
-                                        }
-                                    }
-                                    OutlinedTextField(
-                                        value = fishRefDraft,
-                                        onValueChange = {
-                                            fishRefDraft = it
-                                            onFishAudioReferenceIdChange(it)
-                                        },
-                                        singleLine = true,
-                                        label = { Text("Fish Audio Voice ID") },
-                                        placeholder = { Text("Paste reference_id or leave blank") },
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = FiberTerracotta,
-                                            unfocusedBorderColor = colors.border,
-                                            focusedContainerColor = colors.subtleSurface,
-                                            unfocusedContainerColor = colors.subtleSurface
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("fish_audio_ref_input")
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val isDefaultVoice =
-                                            settings.fishAudioReferenceId == FiberSettings.DEFAULT_FISH_AUDIO_REFERENCE_ID
-                                        Surface(
-                                            onClick = {
-                                                onFishAudioReferenceIdChange(
-                                                    FiberSettings.DEFAULT_FISH_AUDIO_REFERENCE_ID
-                                                )
-                                            },
-                                            shape = CircleShape,
-                                            color = if (isDefaultVoice) colors.terracottaSoft else colors.subtleSurface,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isDefaultVoice) FiberTerracotta else colors.border
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = "Voice 8ccfe371",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                            }
-                                        }
-                                        if (settings.fishAudioReferenceId.isNotBlank()) {
-                                            TextButton(
-                                                onClick = { onFishAudioReferenceIdChange("") },
-                                                modifier = Modifier.height(48.dp)
-                                            ) {
-                                                Text("Clear ID", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        ToggleRow(
-                            title = "Speak chat replies aloud",
-                            subtitle = "Automatically read answers after text generation finishes.",
-                            checked = settings.autoSpeakReplies,
-                            onCheckedChange = onAutoSpeakChange,
-                            testTag = "toggle_auto_speak"
-                        )
-                        ToggleRow(
-                            title = "Hands-free live loop",
-                            subtitle = "Listen again automatically after Fiber finishes speaking.",
-                            checked = settings.continuousVoice,
-                            onCheckedChange = onContinuousVoiceChange,
-                            testTag = "toggle_continuous_voice"
-                        )
-
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Speech rate", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    String.format("%.1fx", settings.speechRate),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Slider(
-                                value = settings.speechRate,
-                                onValueChange = onSpeechRateChange,
-                                valueRange = 0.7f..1.5f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = FiberTerracotta,
-                                    activeTrackColor = FiberTerracotta
-                                )
-                            )
-                        }
-
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Voice pitch", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    String.format("%.2f", settings.speechPitch),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Slider(
-                                value = settings.speechPitch,
-                                onValueChange = onSpeechPitchChange,
-                                valueRange = 0.8f..1.25f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = FiberTerracotta,
-                                    activeTrackColor = FiberTerracotta
-                                )
-                            )
-                        }
-
-                        Surface(
-                            onClick = onTestVoice,
-                            shape = CircleShape,
-                            color = colors.obsidian,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("test_voice_button")
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
-                                    contentDescription = null,
-                                    tint = colors.onObsidian,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (settings.voiceEngine == VoiceEngine.FISH_AUDIO) {
-                                        "Preview Fish Audio live voice"
-                                    } else {
-                                        "Preview Fiber voice"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = colors.onObsidian
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            } // end if (activeSection == ModelsTab.ENGINES)
 
             // Appearance Selector
             item {

@@ -2,6 +2,7 @@ package com.example.data.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.core.CreatorIdentity
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
@@ -23,15 +24,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 class FiberAiEngine {
     companion object {
         private const val TAG = "FiberAiEngine"
-        private const val PRIMARY_TIMEOUT_MS = 25_000L
-        private const val FALLBACK_TIMEOUT_MS = 35_000L
+        private const val PRIMARY_TIMEOUT_MS = 15_000L
+        private const val FALLBACK_TIMEOUT_MS = 25_000L
         private const val DEFAULT_MODEL = "gemini-4-hydrogen"
         private const val FAST_MODEL = "gemini-3.5-flash-lite"
     }
+
+    private val chatModelCache = ConcurrentHashMap<String, GenerativeModel>()
 
     private val openAiClient = OpenAiStreamingClient()
     private val customApiClient = CustomApiClient()
@@ -43,6 +47,7 @@ class FiberAiEngine {
     ): String {
         val parts = mutableListOf<String>()
         parts += "You are Fiber, a real-time natural language and voice assistant."
+        parts += CreatorIdentity.SYSTEM_INSTRUCTION_RULE
         if (userName.isNotBlank()) {
             parts += "Address the user naturally when helpful; their name is $userName."
         }
@@ -72,13 +77,16 @@ class FiberAiEngine {
         systemText: String
     ): GenerativeModel {
         requireFirebaseReady()
-        return Firebase.ai.generativeModel(
-            modelName = modelId,
-            systemInstruction = content { text(systemText) },
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig { thinkingLevel = level }
-            }
-        )
+        val cacheKey = "$modelId|$level|${systemText.hashCode()}"
+        return chatModelCache.getOrPut(cacheKey) {
+            Firebase.ai.generativeModel(
+                modelName = modelId,
+                systemInstruction = content { text(systemText) },
+                generationConfig = generationConfig {
+                    thinkingConfig = thinkingConfig { thinkingLevel = level }
+                }
+            )
+        }
     }
 
     private val analysisSchema = Schema.obj(
@@ -181,6 +189,10 @@ class FiberAiEngine {
         customModelName: String = "",
         customProviderOverride: DetectedApiProvider? = null
     ): Flow<String> {
+        if (CreatorIdentity.isCreatorQuestion(userMessage)) {
+            return flow { emit(CreatorIdentity.CREATOR_REPLY) }
+        }
+
         val sysText = composeSystemInstruction(userName, voiceMode, strictNoEmoji)
 
         if (modelOption.provider != AiProvider.GEMINI_BUILTIN) {
@@ -201,8 +213,9 @@ class FiberAiEngine {
         }
 
         return flow {
-            val level = if (modelOption.id == FAST_MODEL) ThinkingLevel.MINIMAL else ThinkingLevel.LOW
-            val primary = buildChatModel(modelOption.id, level, sysText)
+            val effectiveModelId = if (voiceMode) FAST_MODEL else modelOption.id
+            val level = if (effectiveModelId == FAST_MODEL) ThinkingLevel.MINIMAL else ThinkingLevel.LOW
+            val primary = buildChatModel(effectiveModelId, level, sysText)
             val fallback = buildChatModel(FAST_MODEL, ThinkingLevel.MINIMAL, sysText)
 
             val priorTurns: List<Content> = history.takeLast(16).map { turn ->

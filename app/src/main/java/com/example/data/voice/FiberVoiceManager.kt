@@ -3,7 +3,10 @@ package com.example.data.voice
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -43,13 +46,25 @@ sealed interface VoiceRuntimeState {
 }
 
 class FiberVoiceManager(private val context: Context) {
+    companion object {
+        private const val TAG = "FiberVoiceManager"
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val fishAudioClient = FishAudioTtsClient()
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
+    private val speechAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var pendingTtsSpeech: String? = null
     private var mediaPlayer: MediaPlayer? = null
     private var currentFishTempFile: File? = null
     private var activeFishJob: Job? = null
@@ -66,45 +81,114 @@ class FiberVoiceManager(private val context: Context) {
     private var fishAudioApiKey: String = ""
     private var fishAudioReferenceId: String = ""
     private var fishAudioModel: String = "s1"
+    private var fishAudioEndpoint: String = VoiceApiProvider.FISH_AUDIO.defaultEndpoint
 
     init {
         initTts()
     }
 
     private fun initTts() {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ttsReady = true
-                tts?.language = Locale.getDefault()
-                tts?.setSpeechRate(speechRate)
-                tts?.setPitch(speechPitch)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        mainHandler.post { _state.value = VoiceRuntimeState.Speaking }
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        mainHandler.post {
-                            if (_state.value is VoiceRuntimeState.Speaking) {
-                                _state.value = VoiceRuntimeState.Idle
+        runCatching {
+            tts = TextToSpeech(context.applicationContext) { status ->
+                mainHandler.post {
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true
+                        val langResult = tts?.setLanguage(Locale.getDefault())
+                        if (langResult == TextToSpeech.LANG_MISSING_DATA ||
+                            langResult == TextToSpeech.LANG_NOT_SUPPORTED
+                        ) {
+                            tts?.setLanguage(Locale.US)
+                        }
+                        tts?.setAudioAttributes(speechAudioAttributes)
+                        tts?.setSpeechRate(speechRate)
+                        tts?.setPitch(speechPitch)
+                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                mainHandler.post { _state.value = VoiceRuntimeState.Speaking }
                             }
-                            val callback = onSpeechFinished
+
+                            override fun onDone(utteranceId: String?) {
+                                mainHandler.post {
+                                    abandonAudioFocus()
+                                    if (_state.value is VoiceRuntimeState.Speaking) {
+                                        _state.value = VoiceRuntimeState.Idle
+                                    }
+                                    val callback = onSpeechFinished
+                                    onSpeechFinished = null
+                                    callback?.invoke()
+                                }
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                handleTtsError("Device voice playback failed.")
+                            }
+
+                            override fun onError(utteranceId: String?, errorCode: Int) {
+                                handleTtsError("Device voice playback error ($errorCode).")
+                            }
+                        })
+                        val queued = pendingTtsSpeech
+                        if (!queued.isNullOrBlank()) {
+                            pendingTtsSpeech = null
+                            speakWithDeviceTts(queued)
+                        }
+                    } else {
+                        Log.w(TAG, "TextToSpeech init failed with status=$status")
+                        if (pendingTtsSpeech != null) {
+                            pendingTtsSpeech = null
                             onSpeechFinished = null
-                            callback?.invoke()
+                            _state.value = VoiceRuntimeState.Error(
+                                "Device TTS engine is unavailable. Try Fish Audio in the Voice API tab."
+                            )
                         }
                     }
+                }
+            }
+        }.onFailure { err ->
+            Log.e(TAG, "TextToSpeech constructor failed", err)
+        }
+    }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        mainHandler.post {
-                            if (_state.value is VoiceRuntimeState.Speaking) {
-                                _state.value = VoiceRuntimeState.Idle
-                            }
-                        }
-                    }
-                })
+    private fun handleTtsError(message: String) {
+        mainHandler.post {
+            abandonAudioFocus()
+            onSpeechFinished = null
+            _state.value = VoiceRuntimeState.Error(message)
+        }
+    }
+
+    private fun requestAudioFocus() {
+        val manager = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(speechAudioAttributes)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener { }
+                    .build()
+                audioFocusRequest = req
+                manager.requestAudioFocus(req)
             } else {
-                Log.w("FiberVoiceManager", "TextToSpeech init failed with status=$status")
+                @Suppress("DEPRECATION")
+                manager.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val manager = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                manager.abandonAudioFocus(null)
             }
         }
     }
@@ -120,12 +204,14 @@ class FiberVoiceManager(private val context: Context) {
         engine: VoiceEngine,
         fishApiKey: String,
         fishReferenceId: String,
-        fishModel: String
+        fishModel: String,
+        fishEndpoint: String = VoiceApiProvider.FISH_AUDIO.defaultEndpoint
     ) {
         voiceEngine = engine
         fishAudioApiKey = fishApiKey
         fishAudioReferenceId = fishReferenceId.trim()
         fishAudioModel = fishModel.trim().ifBlank { "s1" }
+        fishAudioEndpoint = fishEndpoint.trim().ifBlank { VoiceApiProvider.FISH_AUDIO.defaultEndpoint }
     }
 
     fun startListening(onResult: (String) -> Unit) {
@@ -138,8 +224,15 @@ class FiberVoiceManager(private val context: Context) {
             onFinalTranscript = onResult
 
             if (recognizer == null) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(context.applicationContext).apply {
-                    setRecognitionListener(createListener())
+                runCatching {
+                    recognizer = SpeechRecognizer.createSpeechRecognizer(context.applicationContext).apply {
+                        setRecognitionListener(createListener())
+                    }
+                }.onFailure { err ->
+                    _state.value = VoiceRuntimeState.Error(
+                        err.localizedMessage ?: "Unable to initialize speech recognition."
+                    )
+                    return@post
                 }
             } else {
                 runCatching { recognizer?.cancel() }
@@ -148,6 +241,7 @@ class FiberVoiceManager(private val context: Context) {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
             }
             _state.value = VoiceRuntimeState.Listening()
@@ -189,18 +283,24 @@ class FiberVoiceManager(private val context: Context) {
 
     private fun speakWithDeviceTts(spokenText: String) {
         if (!ttsReady) {
-            onSpeechFinished = null
-            _state.value = VoiceRuntimeState.Error("Voice playback engine is still initializing.")
+            pendingTtsSpeech = spokenText
+            _state.value = VoiceRuntimeState.Synthesizing
+            if (tts == null) initTts()
             return
         }
+        requestAudioFocus()
+        tts?.setAudioAttributes(speechAudioAttributes)
         tts?.setSpeechRate(speechRate)
         tts?.setPitch(speechPitch)
         val utteranceId = UUID.randomUUID().toString()
         _state.value = VoiceRuntimeState.Speaking
         val result = tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         if (result != TextToSpeech.SUCCESS) {
+            abandonAudioFocus()
             onSpeechFinished = null
-            _state.value = VoiceRuntimeState.Error("Could not start spoken playback.")
+            _state.value = VoiceRuntimeState.Error(
+                "Could not start device voice playback. Try Fish Audio in the Voice API tab."
+            )
         }
     }
 
@@ -209,7 +309,7 @@ class FiberVoiceManager(private val context: Context) {
         if (apiKey.isBlank()) {
             onSpeechFinished = null
             _state.value = VoiceRuntimeState.Error(
-                "Fish Audio key needed. Add your Fish Audio API key in Voice and Engines."
+                "Fish Audio key needed. Open the Voice API tab and paste your key."
             )
             return
         }
@@ -217,6 +317,7 @@ class FiberVoiceManager(private val context: Context) {
         val refId = fishAudioReferenceId
         val model = fishAudioModel
         val speed = speechRate
+        val endpoint = fishAudioEndpoint
         _state.value = VoiceRuntimeState.Synthesizing
 
         activeFishJob = voiceScope.launch {
@@ -227,7 +328,8 @@ class FiberVoiceManager(private val context: Context) {
                     apiKey = apiKey,
                     referenceId = refId,
                     model = model,
-                    speed = speed
+                    speed = speed,
+                    endpoint = endpoint
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -249,14 +351,10 @@ class FiberVoiceManager(private val context: Context) {
 
     private fun startMediaPlayer(audioFile: File) {
         releaseMediaPlayerOnly()
+        requestAudioFocus()
         try {
             val player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
+                setAudioAttributes(speechAudioAttributes)
                 setDataSource(audioFile.absolutePath)
                 setOnPreparedListener { mp ->
                     if (mediaPlayer === mp) {
@@ -268,6 +366,7 @@ class FiberVoiceManager(private val context: Context) {
                 }
                 setOnCompletionListener {
                     mainHandler.post {
+                        abandonAudioFocus()
                         cleanupTempAudioFile()
                         releaseMediaPlayerOnly()
                         if (_state.value is VoiceRuntimeState.Speaking) {
@@ -278,12 +377,14 @@ class FiberVoiceManager(private val context: Context) {
                         callback?.invoke()
                     }
                 }
-                setOnErrorListener { _, _, _ ->
+                setOnErrorListener { _, what, extra ->
+                    Log.w(TAG, "MediaPlayer error what=$what extra=$extra")
                     mainHandler.post {
+                        abandonAudioFocus()
                         cleanupTempAudioFile()
                         releaseMediaPlayerOnly()
                         onSpeechFinished = null
-                        _state.value = VoiceRuntimeState.Error("Could not play Fish Audio clip.")
+                        _state.value = VoiceRuntimeState.Error("Could not play Fish Audio clip (code $what).")
                     }
                     true
                 }
@@ -291,6 +392,7 @@ class FiberVoiceManager(private val context: Context) {
             }
             mediaPlayer = player
         } catch (e: Exception) {
+            abandonAudioFocus()
             cleanupTempAudioFile()
             releaseMediaPlayerOnly()
             onSpeechFinished = null
@@ -301,11 +403,13 @@ class FiberVoiceManager(private val context: Context) {
     }
 
     private fun stopActivePlaybackOnly() {
+        pendingTtsSpeech = null
         activeFishJob?.cancel()
         activeFishJob = null
         releaseMediaPlayerOnly()
         cleanupTempAudioFile()
         runCatching { tts?.stop() }
+        abandonAudioFocus()
     }
 
     private fun releaseMediaPlayerOnly() {
@@ -361,6 +465,10 @@ class FiberVoiceManager(private val context: Context) {
         override fun onEndOfSpeech() {}
 
         override fun onError(error: Int) {
+            if (error == SpeechRecognizer.ERROR_CLIENT) {
+                runCatching { recognizer?.destroy() }
+                recognizer = null
+            }
             val message = when (error) {
                 SpeechRecognizer.ERROR_AUDIO -> "Audio recording issue."
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
@@ -368,6 +476,7 @@ class FiberVoiceManager(private val context: Context) {
                 SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected. Tap the mic to try again."
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out. Tap to speak again."
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer is busy. Wait a moment."
+                SpeechRecognizer.ERROR_CLIENT -> "Microphone reset. Tap the mic again."
                 else -> "Could not recognize speech. Please try again."
             }
             _state.value = VoiceRuntimeState.Error(message)

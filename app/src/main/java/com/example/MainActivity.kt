@@ -340,6 +340,9 @@ private fun FiberMainScaffold(
                                     Box(modifier = Modifier.weight(1f)) {
                                         val isInlineListening = voiceState is VoiceRuntimeState.Listening && !uiState.isVoiceOverlayOpen
                                         val isVoicePlaying = voiceState is VoiceRuntimeState.Speaking || voiceState is VoiceRuntimeState.Synthesizing
+                                        val inlineVoiceError = (voiceState as? VoiceRuntimeState.Error)
+                                            ?.message
+                                            ?.takeIf { !uiState.isVoiceOverlayOpen }
                                         ChatScreen(
                                             userName = settings.userName,
                                             messages = uiState.messages,
@@ -350,7 +353,7 @@ private fun FiberMainScaffold(
                                             isVoiceSpeaking = isVoicePlaying,
                                             speakingMessageId = uiState.speakingMessageId,
                                             activeModelShortName = currentModel.shortName,
-                                            errorMessage = uiState.errorMessage,
+                                            errorMessage = uiState.errorMessage ?: inlineVoiceError,
                                             statusNotice = uiState.statusNotice,
                                             onSpeakMessage = viewModel::toggleSpeakMessage,
                                             onDismissBanner = viewModel::clearError
@@ -402,6 +405,8 @@ private fun FiberMainScaffold(
                             FiberTab.MODELS -> ModelsAndVoiceScreen(
                                 settings = settings,
                                 apiCheckState = uiState.apiCheckState,
+                                voiceState = voiceState,
+                                voiceScanState = uiState.voiceScanState,
                                 onBackToChat = { viewModel.selectTab(FiberTab.CHAT) },
                                 onSelectModel = viewModel::selectModel,
                                 onCheckApiOnline = viewModel::checkApiOnline,
@@ -428,6 +433,9 @@ private fun FiberMainScaffold(
                                 onVoiceEngineChange = viewModel::updateVoiceEngine,
                                 onFishAudioReferenceIdChange = viewModel::updateFishAudioReferenceId,
                                 onFishAudioModelChange = viewModel::updateFishAudioModel,
+                                onScanVoiceApi = viewModel::scanVoiceApiAndModel,
+                                onResetVoiceScan = viewModel::resetVoiceScanState,
+                                onSaveVoiceApiConfig = viewModel::saveVoiceApiConfig,
                                 onTestVoice = viewModel::testVoiceSample
                             )
                         }
